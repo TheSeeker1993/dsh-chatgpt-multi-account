@@ -70,7 +70,7 @@ function setupView(remote) {
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
 const namespace = 'subagent-model-selection-settings'
-const models = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6.3-astra', 'gpt-5.5']
+const models = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6.3-astra']
 const routes = () => models.map(model => ({ provider: 'chatgpt-session', model }))
 const descriptor = (allowedModels = [], enabled = false, revision = 3) => ({ ns: namespace, revision, value: { enabled, allowedModels } })
 const described = (entry = descriptor(), writable = true) => ({ ok: true, value: { writable, namespaces: [entry] } })
@@ -93,10 +93,10 @@ function mockRemote(initial) {
   }
 }
 
-test('production setup exposes the twelve intended models and reads without mutation', async () => {
+test('production setup offers eleven models, excluding the compatibility route, without mutation', async () => {
   const setup = loadSetup()
   assert.deepEqual(plain(setup.SUBAGENT_MODELS), models)
-  assert.deepEqual([...setup.SUBAGENT_MODELS].sort(), [...MODEL_IDS].sort(), 'setup and production routing must offer the same route IDs')
+  assert.deepEqual([...setup.SUBAGENT_MODELS].sort(), MODEL_IDS.filter(id => id !== 'gpt-5.5').sort())
   const entry = descriptor(routes(), true)
   const remote = mockRemote(described(entry))
   assert.deepEqual(plain(await setup.readSubagentSettings(remote)), { descriptor: entry, writable: true, configured: true })

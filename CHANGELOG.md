@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.7
+
+- Show GPT-6.3 Astra first when available, followed by GPT-6.2 Sol and GPT-6.2 Astra. Keep existing preferences and the Sol / medium initial default.
+- Remove GPT-5.5 from the ChatGPT picker and new subagent setup without invalidating existing chats.
+
 ## 0.5.6
 
 - Add GPT-6.3 Astra and GPT-5.5 to the picker when the selected account's Codex catalog lists them. Hidden models are not offered.

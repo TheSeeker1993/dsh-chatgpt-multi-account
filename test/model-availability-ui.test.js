@@ -65,7 +65,18 @@ test('only five extensions are filtered; visibility alone decides availability, 
   ])))
   assert.deepEqual(visible(f, f.render()), nativeIds)
   await settle()
-  assert.deepEqual(visible(f, f.render()), [...nativeIds, extensions[0]])
+  assert.deepEqual(visible(f, f.render()), [extensions[0], ...nativeIds])
+  f.unmount()
+})
+
+test('Astra 6.3 leads the picker, Sol and Astra 6.2 follow, 5.5 is excluded', () => {
+  const f = fixture(() => { throw Error('unexpected network') })
+  const input = [...models].reverse()
+  const before = input.map(m => m.id)
+  const shown = f.filterAvailableModels(input, new Set(extensions), 'gpt-6.2-sol').map(m => m.id)
+  assert.deepEqual(shown.slice(0, 3), ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra'])
+  assert.ok(!shown.includes('gpt-5.5'))
+  assert.deepEqual(input.map(m => m.id), before)
   f.unmount()
 })
 
@@ -74,7 +85,7 @@ test('new models need list visibility from the preview account, even if marked c
   for (const [i, account] of ['a','b'].entries()) {
     f.render(true, account); await settle()
     const allowed = f.render(true, account)
-    assert.deepEqual(visible(f, allowed, additions[1-i]), [...nativeIds, additions[i]])
+    assert.deepEqual(visible(f, allowed, additions[1-i]), i === 0 ? [additions[0], ...nativeIds] : nativeIds)
   }
   f.unmount()
 })
@@ -119,7 +130,7 @@ test('lookup failure silently retains current 6.2 only for matching session acco
   const f = fixture(async () => { throw Error('offline') })
   f.render(); await settle()
   const available = f.render()
-  assert.deepEqual(visible(f, available, extensions[0]), [...nativeIds, extensions[0]])
+  assert.deepEqual(visible(f, available, extensions[0]), [extensions[0], ...nativeIds])
   assert.deepEqual(visible(f, available, null), nativeIds)
   assert.match(source, /state\.current\?\.provider === 'chatgpt-session' && previewAccount\?\.id === selectedId/)
   f.unmount()

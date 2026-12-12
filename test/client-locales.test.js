@@ -50,9 +50,9 @@ test('activation and quota copy distinguish temporary failures from reauthentica
   }
 })
 
-test('all eight locales describe the twelve subagent permissions in the explicit setup flow', () => {
+test('all eight locales describe the eleven subagent permissions in the explicit setup flow', () => {
   for (const [locale, copy] of Object.entries(registeredLocales())) {
-    for (const key of ['setupConfirm', 'setupReady']) assert.match(copy[key], /12/, `${locale}.${key}`)
+    for (const key of ['setupConfirm', 'setupReady']) assert.match(copy[key], /11/, `${locale}.${key}`)
   }
 })
 
