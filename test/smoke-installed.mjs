@@ -63,13 +63,38 @@ const registrations=[],effects=[]
 const settings=[{ns:'web-deepseek-api',value:{count:10,searchRequestsPerSecond:5,sendOriginalQuestion:false,searchBilling:'api-key',fetchBilling:'api-key',searchBaseURL:'https://search.invalid/v1/tools',searchApiKeyEnv:'SYNTHETIC_MISSING'}}]
 let networkStarted=false
 const ctx={loader:{import:installed},settings:{describe:()=>settings},agents:{currentInitiator:()=>undefined},web:{registerSearchProvider:p=>{registrations.push(p);return()=>{}}},effect:start=>effects.push(start()),get(name){return {agents:this.agents,credentials:{describe:async()=>({configured:false}),resolve:async()=>undefined},launchEnvironment:{get:()=>undefined}}[name]}}
+let activateAuth, deactivateAuth, candidateCalls=0, authConfigured=false
+ctx.inject=(services, apply)=>{
+  assert.deepEqual(services,['deepseekAuth'])
+  activateAuth=()=>apply({effect:start=>{deactivateAuth=start()},deepseekAuth:{
+    candidates(request){
+      assert.equal(request.consumer,'web-deepseek-api')
+      assert.equal(request.billing,'api-key')
+      assert.equal(request.destination.url,'https://search.invalid/v1/tools/search')
+      candidateCalls++
+      return [{kind:'api-key',configured:async()=>authConfigured,resolve:async()=>{networkStarted=true;throw Error('must not resolve')}}]
+    },
+  }})
+}
 const accounts={acquireSession:()=>{networkStarted=true;throw Error('must not call')},credentialStore:()=>{throw Error('must not read')}}
 try{
  const gpt=await installChatGPTSearch(ctx,accounts)
  const auto=await installAutomaticSearch(ctx,gpt.provider)
  assert.deepEqual(registrations.map(x=>x.id),['chatgpt-session-search','model-aware-search'])
  assert.equal(await gpt.provider.ready('chatgpt-session'),true)
- assert.equal(await auto.provider.ready('deepseek-official'),false)
+  assert.equal(await auto.provider.ready('deepseek-official'),false)
+  if(activateAuth){
+    assert.equal(candidateCalls,0)
+    assert.equal(await auto.provider.ready('chatgpt-session'),true)
+    activateAuth()
+    assert.equal(await auto.provider.ready('deepseek-official'),false)
+    assert.ok(candidateCalls>0,'native readiness used the injected DeepSeek auth service')
+    authConfigured=true
+    assert.equal(await auto.provider.ready('deepseek-official'),true)
+    deactivateAuth()
+    assert.equal(await auto.provider.ready('deepseek-official'),false)
+    assert.equal(await auto.provider.ready('chatgpt-session'),true)
+  }
  await assert.rejects(auto.provider.search({query:'synthetic'}),{code:'SEARCH_INITIATOR_REQUIRED'})
  const {createModels}=await installed('@earendil-works/pi-ai');const {openaiCodexProvider}=await installed('@earendil-works/pi-ai/providers/openai-codex');const m=createModels({credentials:{read:async()=>undefined},authContext:{env:async()=>undefined,fileExists:async()=>false}});m.setProvider(openaiCodexProvider());assert.ok(m.getModel('openai-codex','gpt-6.1-sol'))
  await refreshQuiescence(createModels,openaiCodexProvider)

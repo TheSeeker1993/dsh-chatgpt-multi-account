@@ -61,8 +61,8 @@ assert.equal(routeSpecs.has('/api/chatgpt-model-probe'), false)
 await checkFetchBridge(routeSpecs.get('/api/chatgpt-catalog-report'))
 assert.deepEqual((await routes.get('/api/chatgpt-catalog-report')(new Request('http://dsh.internal/api/chatgpt-catalog-report?accountId=not-configured'))).headers.get('cache-control'), 'no-store')
 const models = await adapter.listModels('chatgpt-session')
-assert.equal(models.length, 12)
-for (const id of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-5.5']) {
+assert.equal(models.filter(model => model.id !== 'gpt-5.5').length, 11)
+for (const id of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra']) {
   const listed = models.find(model => model.id === id)
   assert.ok(listed)
   const candidate = await adapter.prepareCall('chatgpt-session', id)

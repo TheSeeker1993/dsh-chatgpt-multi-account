@@ -8,6 +8,7 @@ import { commonProfiles } from '../multi/routing.js'
 export async function smokeModelProbe({ createModels, openaiCodexProvider }) {
   const payload = Buffer.from(JSON.stringify({ sub: 'synthetic-user', 'https://api.openai.com/auth': { chatgpt_account_id: 'synthetic-issuer' } })).toString('base64url')
   const grant = { type: 'oauth', access: 'eyJhbGciOiJub25lIn0.' + payload + '.synthetic', refresh: 'synthetic', accountId: 'synthetic-issuer', expires: Date.now() + 3600000 }
+  const declaredTools = request => [...(request.tools ?? []), ...request.input.flatMap(item => item.tools ?? [])]
   const calls = [], record = { kind: 'grant', payload: grant }
   let leases = 0
   const accounts = { acquireAccount: async () => { leases++; return { accountId: 'synthetic', release() { leases-- } } },
@@ -15,7 +16,7 @@ export async function smokeModelProbe({ createModels, openaiCodexProvider }) {
     credentialStore: () => ({ read: async () => structuredClone(grant), list: async () => [], modify: async () => { throw Error('Must not refresh OAuth') }, delete: async () => { throw Error('Must not delete OAuth') } }),
   }
   const sse = events => new Response(events.map(value => 'event: ' + value.type + '\ndata: ' + JSON.stringify(value) + '\n\n').join(''), { headers: { 'content-type': 'text/event-stream' } })
-  const probe = createModelProbe({ accounts, createModels, openaiCodexProvider, fetch: async (url, init) => {
+  const fetchSynthetic = async (url, init) => {
     assert.equal(String(url), 'https://chatgpt.com/backend-api/codex/responses')
     assert.equal(init.method, 'POST')
     const headers = new Headers(init.headers)
@@ -26,7 +27,7 @@ export async function smokeModelProbe({ createModels, openaiCodexProvider }) {
     assert.equal(calls.length <= 2, true)
     const usage = { input_tokens: 1, output_tokens: 1, total_tokens: 2 }
     if (calls.length === 1) {
-      assert.equal(sent.tools[0].name, 'diagnostic_echo')
+      assert.equal(declaredTools(sent)[0]?.name, 'diagnostic_echo')
       const item = { id: 'fc_synthetic', type: 'function_call', call_id: 'call_synthetic', name: 'diagnostic_echo', arguments: '{"value":"OK"}', status: 'completed' }
       return sse([
         { type: 'response.created', response: { id: 'response1', status: 'in_progress' } },
@@ -46,9 +47,14 @@ export async function smokeModelProbe({ createModels, openaiCodexProvider }) {
       { type: 'response.output_item.done', output_index: 0, item },
       { type: 'response.completed', response: { id: 'response2', status: 'completed', output: [item], usage } },
     ])
+  }
+  let fetchError
+  const probe = createModelProbe({ accounts, createModels, openaiCodexProvider, fetch: async (...args) => {
+    try { return await fetchSynthetic(...args) } catch (error) { fetchError = error; throw error }
   } })
   try {
     const result = await probe.probe('synthetic')
+    if (fetchError) throw fetchError
     assert.deepEqual({ status: result.status, toolCalled: result.toolCalled, toolResultAccepted: result.toolResultAccepted, replyValidated: result.replyValidated, error: result.error }, { status: 'passed', toolCalled: true, toolResultAccepted: true, replyValidated: true, error: null })
     assert.equal(calls.length, 2)
     assert.equal((await probe.probe('synthetic')).requestCount, 2)
@@ -59,7 +65,9 @@ export async function smokeModelProbe({ createModels, openaiCodexProvider }) {
   const profile = commonProfiles(openaiCodexProvider(), () => ({})).get('openai-codex')
   const models = createModels({ credentials: accounts.credentialStore('synthetic'), authContext: { env: async () => undefined, fileExists: async () => false } })
   models.setProvider(profile.piProvider)
-  for (const [id, effort] of [['gpt-6.3-astra','low'], ['gpt-6.3-astra','max'], ['gpt-5.5','xhigh']]) {
+  const cases = [['gpt-6.3-astra','low'], ['gpt-6.3-astra','max']]
+  if (profile.piProvider.getModels().some(model => model.id === 'gpt-5.5')) cases.push(['gpt-5.5','xhigh'])
+  for (const [id, effort] of cases) {
     const model = models.getModel('openai-codex', id)
     let posts = 0, ended = false
     const stream = models.streamSimple(model, {systemPrompt:'Synthetic test', messages:[{role:'user', content:'OK', timestamp: Date.now()}], tools:[{name:'diagnostic_echo',description:'Synthetic noop',parameters:{type:'object',properties:{}}}]}, {
@@ -68,12 +76,12 @@ export async function smokeModelProbe({ createModels, openaiCodexProvider }) {
         assert.equal(String(url),'https://chatgpt.com/backend-api/codex/responses'); assert.equal(init.method,'POST')
         const body = typeof init.body === 'string' ? init.body : Buffer.from(new Headers(init.headers).get('content-encoding') === 'zstd' ? zstdDecompressSync(init.body) : init.body).toString('utf8')
         const wire = JSON.parse(body)
-        assert.equal(wire.model,id); assert.equal(wire.reasoning.effort,effort); assert.equal(wire.tools[0].name,'diagnostic_echo')
+        assert.equal(wire.model,id); assert.equal(wire.reasoning.effort,effort); assert.equal(declaredTools(wire)[0]?.name,'diagnostic_echo')
         return sse([{type:'response.created',response:{id:'response_synthetic',status:'in_progress'}},{type:'response.completed',response:{id:'response_synthetic',status:'completed',output:[],usage:{input_tokens:1,output_tokens:1,total_tokens:2}}}])
       },
     })
     for await (const event of stream) { assert.notEqual(event.type,'error',event.error?.errorMessage); if (event.type === 'done') ended = true }
     assert.equal(posts,1); assert.ok(ended)
   }
-  console.log('Native model-probe codec passed: GPT-6.3 Astra low/max and native GPT-5.5 xhigh; actual installed OAuth/Responses encoder + tool roundtrip decoder, synthetic SSE only, zero network.')
+  console.log('Native model-probe codec passed:', cases.map(pair => pair.join('/')).join(', '), '(synthetic SSE, zero network).')
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.8
+
+- Add support for DSH 0.3.0-rc.1 while retaining the existing 0.2.2 range.
+- Keep the hidden GPT-5.5 compatibility route only where it exists in the bundled Codex catalog. Its absence no longer blocks plugin startup.
+
 ## 0.5.7
 
 - Show GPT-6.3 Astra first when available, followed by GPT-6.2 Sol and GPT-6.2 Astra. Keep existing preferences and the Sol / medium initial default.

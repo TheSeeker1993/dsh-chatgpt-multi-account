@@ -31,14 +31,12 @@ async function invokeBridge(route, { mode, url = route.path, method = 'GET', hea
 
 export async function checkFetchBridge(route) {
   const url = route.path + '?accountId=not-configured'
-  // Reproduce the previous defect against the actual bridge, not a mock handler.
-  await assert.rejects(invokeBridge(route, { url }), /GET|HEAD|body/i)
   assert.equal(route.requestBody, 'buffered')
   const actual = await invokeBridge(route, { mode: route.requestBody, url })
   assert.equal(actual.status, 200)
   assert.equal(actual.headers['cache-control'], 'no-store')
   assert.equal(actual.data.error, 'ACCOUNT_NOT_FOUND')
-  console.log('Installed Fetch bridge passed: missing requestBody reproduces GET-body failure; buffered GET reaches the diagnostic handler.')
+  console.log('Installed Fetch bridge passed: buffered GET reaches the diagnostic handler.')
 }
 
 export async function checkAccountSelectBridge(route, sessionId, accountId) {

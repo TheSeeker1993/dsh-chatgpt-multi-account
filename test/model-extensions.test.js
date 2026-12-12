@@ -23,6 +23,13 @@ function fixture(extra = []) {
   return { catalog, models, native }
 }
 
+test('a bundled catalog without the retired GPT-5.5 route still starts', () => {
+  const { native, catalog } = fixture()
+  const provider = { ...native, getModels: () => catalog.filter(model => model.id !== 'gpt-5.5') }
+  const models = commonProfiles(provider, () => ({})).get('openai-codex').piProvider.getModels()
+  assert.deepEqual(models.map(model => model.id), MODEL_IDS.filter(id => id !== 'gpt-5.5'))
+})
+
 test('four finite extensions use exact IDs, observed contexts and explicit API reference prices', () => {
   const { catalog, models } = fixture()
   const template = catalog.find(model => model.id === 'gpt-6.1-sol')
@@ -79,7 +86,7 @@ test('native definitions take precedence when installed provider gains extension
 
 test('missing original models still fail instead of being synthesized', () => {
   const { catalog } = fixture()
-  for (const id of BASE_IDS) {
+  for (const id of BASE_IDS.filter(id => id !== 'gpt-5.5')) {
     assert.throws(() => commonProfiles({ getModels: () => catalog.filter(model => model.id !== id) }, () => ({})), { code: 'UNKNOWN_MODEL' })
   }
 })

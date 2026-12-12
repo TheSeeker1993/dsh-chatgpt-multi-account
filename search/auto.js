@@ -22,7 +22,14 @@ export function createNativeDeepSeekDelegate(ctx, native, definition, WebError) 
   const operations = new AsyncLocalStorage()
   const active = new Set()
   let loaded = true
-  const safeCodes = new Set(['WEB_PROVIDER_UNAVAILABLE', 'WEB_AUTH_REQUIRED', 'WEB_RATE_LIMITED', 'WEB_TIMEOUT', 'WEB_ABORTED', 'WEB_PROVIDER_ERROR'])
+  const needsDeepSeekAuth = Array.isArray(native.inject) && native.inject.includes('deepseekAuth')
+  let deepseekAuthContext
+  if (needsDeepSeekAuth) ctx.inject(['deepseekAuth'], child => {
+    deepseekAuthContext = child
+    child.effect(() => () => { if (deepseekAuthContext === child) deepseekAuthContext = undefined })
+  })
+  const usable = () => loaded && (!needsDeepSeekAuth || !!deepseekAuthContext)
+  const safeCodes = new Set(['WEB_PROVIDER_UNAVAILABLE', 'WEB_AUTH_REQUIRED', 'WEB_RATE_LIMITED', 'WEB_TIMEOUT', 'WEB_ABORTED', 'WEB_PROVIDER_ERROR', 'WEB_PROVIDER_MISCONFIGURED', 'WEB_PROVIDER_CREDENTIAL_MISSING'])
   const sanitize = error => failure('Native DeepSeek search failed.', safeCodes.has(error?.code) ? error.code : 'WEB_PROVIDER_ERROR', WebError)
   const guarded = operation => {
     try {
@@ -42,6 +49,7 @@ export function createNativeDeepSeekDelegate(ctx, native, definition, WebError) 
   }
   const facade = {
     web: sink,
+    get deepseekAuth() { return deepseekAuthContext?.deepseekAuth },
     get(name) {
       if (name === 'agents') return { currentInitiator: () => operations.getStore()?.initiator }
       return ctx.get(name)
@@ -60,10 +68,10 @@ export function createNativeDeepSeekDelegate(ctx, native, definition, WebError) 
     return operations.run({ initiator, settings }, operation)
   }
   return {
-    available: initiator => loaded && guarded(() => run(initiator, () => provider.available())),
-    ready: route => loaded && guarded(() => run(undefined, () => provider.ready?.(route) ?? true)),
+    available: initiator => usable() && guarded(() => run(initiator, () => provider.available())),
+    ready: route => usable() && guarded(() => run(undefined, () => provider.ready?.(route) ?? true)),
     async search(request, signal, initiator) {
-      if (!loaded) throw failure('Native DeepSeek search is unavailable.', 'WEB_PROVIDER_UNAVAILABLE', WebError)
+      if (!usable()) throw failure('Native DeepSeek search is unavailable.', 'WEB_PROVIDER_UNAVAILABLE', WebError)
       const controller = new AbortController()
       const abort = () => controller.abort(failure('Native DeepSeek search was aborted.', 'WEB_ABORTED', WebError))
       active.add(controller)

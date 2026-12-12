@@ -66,7 +66,7 @@ function nativeRequest(options, accountId) {
 /** Immutable common catalog: account identity affects authentication, never model capabilities. */
 export function commonProfiles(nativeProvider, resolveRetryPolicy, registered = []) {
   const catalog = nativeProvider.getModels()
-  const models = Object.freeze([...MODEL_IDS.map(id => {
+  const models = Object.freeze([...MODEL_IDS.filter(id => id !== 'gpt-5.5' || catalog.some(model => model.id === id)).map(id => {
     const found = catalog.find(model => model.id === id) ?? extensionModel(catalog, id)
     if (!found) throw failure('UNKNOWN_MODEL', `Bundled Codex catalog lacks required model ${id}`)
     return Object.freeze({
