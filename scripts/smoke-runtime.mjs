@@ -61,10 +61,12 @@ assert.equal(routeSpecs.has('/api/chatgpt-model-probe'), false)
 await checkFetchBridge(routeSpecs.get('/api/chatgpt-catalog-report'))
 assert.deepEqual((await routes.get('/api/chatgpt-catalog-report')(new Request('http://dsh.internal/api/chatgpt-catalog-report?accountId=not-configured'))).headers.get('cache-control'), 'no-store')
 const models = await adapter.listModels('chatgpt-session')
-assert.equal(models.length, 10)
-for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra']) {
-  assert.ok(models.some(model => model.id === id))
+assert.equal(models.length, 12)
+for (const id of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-5.5']) {
+  const listed = models.find(model => model.id === id)
+  assert.ok(listed)
   const candidate = await adapter.prepareCall('chatgpt-session', id)
+  assert.deepEqual(candidate.model.reasoning.efforts.map(e => e.id), ['low', 'medium', 'high', 'xhigh', ...(id === 'gpt-6.3-astra' ? ['max'] : [])])
   assert.equal(candidate.model.id, id)
   assert.equal(candidate.model.provider, 'chatgpt-session')
 }
@@ -93,13 +95,13 @@ const defaults = (await call('/api/chatgpt-defaults')).data
 assert.equal(defaults.enabled, true)
 assert.equal(defaults.accountId, id)
 assert.equal(defaults.model, 'gpt-6.2-sol')
-assert.equal(defaults.reasoningEffort, 'low')
+assert.equal(defaults.reasoningEffort, 'medium')
 let selection
 await listeners.get('agent/created')({ source: 'startup', agent: {
   session: { id: 'synthetic-new-chat', firstLiveSeq: 0, header: { isSeeded: false } },
   model: { select(value) { selection = value } },
 } })
-assert.deepEqual(selection, { provider: 'chatgpt-session', model: 'gpt-6.2-sol', reasoningEffort: 'low' })
+assert.deepEqual(selection, { provider: 'chatgpt-session', model: 'gpt-6.2-sol', reasoningEffort: 'medium' })
 assert.equal((await call('/api/chatgpt-accounts?sessionId=synthetic-new-chat')).data.sessionAccountId, id)
 selection = undefined
 await listeners.get('agent/created')({ source: 'resume', agent: {

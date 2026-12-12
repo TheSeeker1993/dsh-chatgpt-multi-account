@@ -29,7 +29,7 @@ function fixture() {
   return { accounts, defaults, maps, configured, descriptions, add, writes: () => writes,
     reopen: () => new ChatDefaults({ accounts, table }) }
 }
-const initial = accountId => ({ enabled: true, accountId, model: 'gpt-6.2-sol', reasoningEffort: 'low', available: true })
+const initial = accountId => ({ enabled: true, accountId, model: 'gpt-6.2-sol', reasoningEffort: 'medium', available: true })
 
 test('defaults wait for configured accounts without persisting an empty marker', async () => {
   const f = fixture()
@@ -58,6 +58,25 @@ test('defaults persist explicit selections and accept all supported models and r
   }
   assert.deepEqual([...f.maps.sessions], [['existing', { accountId: 'a' }]])
   assert.equal(f.accounts.activeAccounts.get('b'), 1)
+})
+
+test('max saves only for GPT-6.3 Astra and survives reopening; Codex-only efforts are not DSH efforts', async () => {
+  const f = fixture(); f.add('a', 1)
+  const saved = await f.defaults.save({accountId:'a', model:'gpt-6.3-astra', reasoningEffort:'max'})
+  assert.equal(saved.reasoningEffort, 'max'); assert.deepEqual(await f.reopen().snapshot(), saved)
+  for (const [model, reasoningEffort] of [['gpt-5.5','max'], ['gpt-6.2-astra','max'], ['gpt-6.3-astra','ultra'], ['gpt-6.3-astra','persistent'], ['gpt-6.3-astra','__proto__']])
+    await assert.rejects(f.defaults.save({accountId:'a', model, reasoningEffort}), {code:'INVALID_REASONING_EFFORT'})
+  assert.deepEqual(await f.reopen().snapshot(), saved)
+})
+
+test('initial medium does not overwrite existing 6.2 Sol low or re-enable disabled preferences', async () => {
+  const f = fixture(); f.add('a', 1)
+  for (const enabled of [true, false]) {
+    const old = { enabled, accountId: 'a', model: 'gpt-6.2-sol', reasoningEffort: 'low' }
+    f.maps.defaults.set('default', old)
+    assert.deepEqual(await f.reopen().snapshot(), { ...old, available: true })
+    assert.equal(f.writes(), 0)
+  }
 })
 
 test('existing unversioned GPT-6.1 Sol low preferences are not assumed to be implicit', async () => {

@@ -1,16 +1,24 @@
 export const SESSION_PROVIDER = 'chatgpt-session'
 const NATIVE_PROVIDER = 'openai-codex'
 export const MODEL_IDS = Object.freeze([
-  'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra',
+  'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra',
   'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna',
-  'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
+  'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5',
 ])
 
 // Finite catalog extension, not arbitrary model aliases. Contexts were observed in
 // the account's Codex catalog; output limits/API reference prices come from
 // https://developers.openai.com/api/docs/models/{model-id}.md (2026-11-18).
 // API prices are estimates for accounting, not the cost of ChatGPT OAuth quota.
+const BASE_EFFORTS = Object.freeze({ off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: null })
+const ASTRA_63_EFFORTS = Object.freeze({ ...BASE_EFFORTS, max: 'max' })
+export const modelEfforts = id => id === 'gpt-6.3-astra' ? ASTRA_63_EFFORTS : BASE_EFFORTS
+
 const MODEL_EXTENSIONS = Object.freeze({
+  // Codex bundled catalog 219674a (2026-12-12): default window, not the optional 872k maximum.
+  // API output/pricing cross-checked against the OpenAI entry on models.dev. DSH only offers
+  // the text/image Responses path and native reasoning enums (no ultra/persistent delegation).
+  'gpt-6.3-astra': Object.freeze({ name: 'GPT-6.3 Astra', contextWindow: 272000, input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }),
   'gpt-6.2-sol': Object.freeze({ name: 'GPT-6.2 Sol', contextWindow: 500000, input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }),
   'gpt-6.2-astra': Object.freeze({ name: 'GPT-6.2 Astra', contextWindow: 272000, input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }),
   'gpt-6.1-terra': Object.freeze({ name: 'GPT-6.1 Terra', contextWindow: 500000, input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 }),
@@ -63,7 +71,7 @@ export function commonProfiles(nativeProvider, resolveRetryPolicy, registered = 
     if (!found) throw failure('UNKNOWN_MODEL', `Bundled Codex catalog lacks required model ${id}`)
     return Object.freeze({
       ...found,
-      thinkingLevelMap: Object.freeze({ off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: null }),
+      thinkingLevelMap: modelEfforts(id),
     })
   }), ...registered])
   const provider = Object.freeze({

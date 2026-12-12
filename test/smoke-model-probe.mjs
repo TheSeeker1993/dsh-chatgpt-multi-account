@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createModelProbe } from '../scripts/diagnostics/model-probe.js'
 import { zstdDecompressSync } from 'node:zlib'
+import { commonProfiles } from '../multi/routing.js'
 
 /** Real installed encoder/decoder with synthetic OAuth and synthetic SSE.
  * The injected fetch is the ONLY possible network path and never opens a socket. */
@@ -54,5 +55,25 @@ export async function smokeModelProbe({ createModels, openaiCodexProvider }) {
     assert.equal(calls.length, 2)
   } finally { await probe.dispose() }
   assert.equal(leases, 0)
-  console.log('Native model-probe codec passed: actual installed OAuth/Responses encoder + tool roundtrip decoder, synthetic SSE only, zero network.')
+  // Use the *production* profiles and streamSimple, the same dispatch surface as PiAiAdapter.
+  const profile = commonProfiles(openaiCodexProvider(), () => ({})).get('openai-codex')
+  const models = createModels({ credentials: accounts.credentialStore('synthetic'), authContext: { env: async () => undefined, fileExists: async () => false } })
+  models.setProvider(profile.piProvider)
+  for (const [id, effort] of [['gpt-6.3-astra','low'], ['gpt-6.3-astra','max'], ['gpt-5.5','xhigh']]) {
+    const model = models.getModel('openai-codex', id)
+    let posts = 0, ended = false
+    const stream = models.streamSimple(model, {systemPrompt:'Synthetic test', messages:[{role:'user', content:'OK', timestamp: Date.now()}], tools:[{name:'diagnostic_echo',description:'Synthetic noop',parameters:{type:'object',properties:{}}}]}, {
+      reasoning:effort, transport:'sse', maxRetries:0, timeoutMs:5000, fetch: async (url, init) => {
+        posts++
+        assert.equal(String(url),'https://chatgpt.com/backend-api/codex/responses'); assert.equal(init.method,'POST')
+        const body = typeof init.body === 'string' ? init.body : Buffer.from(new Headers(init.headers).get('content-encoding') === 'zstd' ? zstdDecompressSync(init.body) : init.body).toString('utf8')
+        const wire = JSON.parse(body)
+        assert.equal(wire.model,id); assert.equal(wire.reasoning.effort,effort); assert.equal(wire.tools[0].name,'diagnostic_echo')
+        return sse([{type:'response.created',response:{id:'response_synthetic',status:'in_progress'}},{type:'response.completed',response:{id:'response_synthetic',status:'completed',output:[],usage:{input_tokens:1,output_tokens:1,total_tokens:2}}}])
+      },
+    })
+    for await (const event of stream) { assert.notEqual(event.type,'error',event.error?.errorMessage); if (event.type === 'done') ended = true }
+    assert.equal(posts,1); assert.ok(ended)
+  }
+  console.log('Native model-probe codec passed: GPT-6.3 Astra low/max and native GPT-5.5 xhigh; actual installed OAuth/Responses encoder + tool roundtrip decoder, synthetic SSE only, zero network.')
 }

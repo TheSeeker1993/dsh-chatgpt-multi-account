@@ -33,8 +33,17 @@ function fixture(options = {}) {
     fetch: async (url, init) => { calls.push({ url, ...init }); return options.fetch ? options.fetch(url, init) : body() } })
   return { reporter, accounts, records, calls, reads, leases, tick: ms => { now += ms }, get acquisitions() { return acquisitions }, get releases() { return releases } }
 }
+test('cached known model visibility is isolated across re-login under the same local id', async t => {
+  const f = fixture({ fetch: () => Response.json({ models: [model('gpt-6.3-astra')] }) }); t.after(() => f.reporter.dispose())
+  const first = await f.reporter.report('a')
+  assert.deepEqual(first.models.map(row => [row.id, row.visibility, row.registration]), [['gpt-6.3-astra', 'list', 'known']])
+  f.records.get('a').payload.accountId = 'different-issuer'
+  safeFailure(await f.reporter.report('a'), 'CATALOG_ACCOUNT_CHANGED')
+  assert.equal(f.calls.length, 1)
+  assert.equal((await f.reporter.report('a')).error, null); assert.equal(f.calls.length, 2)
+})
 const safeFailure = (report, code) => {
-  assert.deepEqual(report, { checkedAt: null, clientVersion: '0.166.0', models: [], error: code, retryAt: null })
+  assert.deepEqual(report, { checkedAt: null, clientVersion: '0.177.1', models: [], error: code, retryAt: null })
   assert.ok(!JSON.stringify(report).includes(PRIVATE))
 }
 
@@ -72,7 +81,7 @@ test('GET uses exact selected-account bearer/issuer, no fallback, refresh, bindi
   assert.deepEqual(f.reads, ['b', 'b'])
   assert.equal(f.calls.length, 1)
   const call = f.calls[0]
-  assert.equal(CATALOG_REPORT_URL, 'https://chatgpt.com/backend-api/codex/models?client_version=0.166.0')
+  assert.equal(CATALOG_REPORT_URL, 'https://chatgpt.com/backend-api/codex/models?client_version=0.177.1')
   assert.equal(call.url, CATALOG_REPORT_URL)
   assert.equal(call.method, 'GET'); assert.equal(call.redirect, 'error'); assert.equal(call.cache, 'no-store')
   assert.deepEqual(call.headers, { accept: 'application/json', authorization: 'Bearer synthetic-access-b', 'chatgpt-account-id': 'issuer-b' })
@@ -116,7 +125,7 @@ test('429 honors bounded per-account Retry-After backoff without retry or raw er
   for (const [retryAfter, expected] of [['1', 30000], ['60', 60000], ['9999999', 300000], ['nonsense', 30000], [new Date(NOW + 90000).toUTCString(), 90000]]) {
     const f = fixture({ fetch: async () => new Response(PRIVATE, { status: 429, headers: { 'retry-after': retryAfter } }) }); t.after(() => f.reporter.dispose())
     const result = await f.reporter.report('a')
-    assert.deepEqual(result, { checkedAt: null, clientVersion: '0.166.0', models: [], error: 'CATALOG_THROTTLED', retryAt: NOW + expected })
+    assert.deepEqual(result, { checkedAt: null, clientVersion: '0.177.1', models: [], error: 'CATALOG_THROTTLED', retryAt: NOW + expected })
     f.tick(expected - 1); assert.deepEqual(await f.reporter.report('a'), result); assert.equal(f.calls.length, 1)
     await f.reporter.report('b'); assert.equal(f.calls.length, 2)
     f.tick(1); await f.reporter.report('a'); assert.equal(f.calls.length, 3)
@@ -253,6 +262,8 @@ test('real shared Accounts blocks removal/rebind while report is in flight and p
 test('installer registers GET-only diagnostics without startup network; returns no-store and safe invalid-account reports', async () => {
   let route, requests = 0, imported = 0
   const disposers = [], f = fixture(), original = globalThis.fetch
+  // installCatalogReport uses the actual clock, not the reporter fixture's fixed clock.
+  f.records.get('a').payload.expires = Date.now() + 3600000
   globalThis.fetch = async (url, init) => { requests++; assert.equal(url, CATALOG_REPORT_URL); assert.equal(init.method, 'GET'); return body() }
   let reporter
   try {

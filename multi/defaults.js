@@ -1,9 +1,8 @@
 import { AccountError } from './accounts.js'
-import { MODEL_IDS } from './routing.js'
+import { MODEL_IDS, modelEfforts } from './routing.js'
 
 const MODEL = 'gpt-6.2-sol'
-const REASONING = 'low'
-const LEVELS = new Set(['low', 'medium', 'high', 'xhigh'])
+const REASONING = 'medium'
 const empty = () => ({ enabled: false, accountId: null, model: MODEL, reasoningEffort: REASONING })
 
 /** Durable metadata for future ordinary chats only. Shares the Accounts serial gate;
@@ -46,7 +45,8 @@ export class ChatDefaults {
   save({ accountId, model, reasoningEffort } = {}) {
     return this.accounts.exclusive(async () => {
       if (!MODEL_IDS.includes(model)) throw new AccountError('INVALID_MODEL')
-      if (!LEVELS.has(reasoningEffort)) throw new AccountError('INVALID_REASONING_EFFORT')
+      const efforts = modelEfforts(model)
+      if (typeof reasoningEffort !== 'string' || !Object.hasOwn(efforts, reasoningEffort) || !efforts[reasoningEffort]) throw new AccountError('INVALID_REASONING_EFFORT')
       this.accounts.assertAccount(accountId)
       if (!await this.configured(accountId)) throw new AccountError('ACCOUNT_SIGNED_OUT')
       const record = { enabled: true, accountId, model, reasoningEffort }

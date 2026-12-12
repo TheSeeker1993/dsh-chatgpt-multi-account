@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.6
+
+- Add GPT-6.3 Astra and GPT-5.5 to the picker when the selected account's Codex catalog lists them. Hidden models are not offered.
+- Include both routes in the optional subagent setup. Use GPT-6.2 Sol / medium only when no new-chat preference exists. Existing permissions, saved choices and explicit opt-outs are preserved. GPT-6.3 Sol is not listed in the checked Codex catalog.
+
 ## 0.5.5
 
 - Recover an expired account token when reading quota, without sending a model request. Distinguish temporary failures from a rejected authorization.

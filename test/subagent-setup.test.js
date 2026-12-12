@@ -70,7 +70,7 @@ function setupView(remote) {
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
 const namespace = 'subagent-model-selection-settings'
-const models = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']
+const models = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6.3-astra', 'gpt-5.5']
 const routes = () => models.map(model => ({ provider: 'chatgpt-session', model }))
 const descriptor = (allowedModels = [], enabled = false, revision = 3) => ({ ns: namespace, revision, value: { enabled, allowedModels } })
 const described = (entry = descriptor(), writable = true) => ({ ok: true, value: { writable, namespaces: [entry] } })
@@ -93,10 +93,10 @@ function mockRemote(initial) {
   }
 }
 
-test('production setup exposes the seven intended models and reads without mutation', async () => {
+test('production setup exposes the twelve intended models and reads without mutation', async () => {
   const setup = loadSetup()
   assert.deepEqual(plain(setup.SUBAGENT_MODELS), models)
-  assert.deepEqual(plain(setup.SUBAGENT_MODELS), [...MODEL_IDS], 'setup and production routing must not drift')
+  assert.deepEqual([...setup.SUBAGENT_MODELS].sort(), [...MODEL_IDS].sort(), 'setup and production routing must offer the same route IDs')
   const entry = descriptor(routes(), true)
   const remote = mockRemote(described(entry))
   assert.deepEqual(plain(await setup.readSubagentSettings(remote)), { descriptor: entry, writable: true, configured: true })
@@ -104,7 +104,7 @@ test('production setup exposes the seven intended models and reads without mutat
   assert.equal(remote.calls.mutate.length, 0)
 })
 
-test('setup enables all seven while preserving unknown/unavailable routes, metadata and order', async () => {
+test('setup enables all twelve while preserving unknown/unavailable routes, metadata and order', async () => {
   const setup = loadSetup()
   const existing = [
     { provider: 'unavailable-provider', model: 'unknown-model', extra: 'preserve' },

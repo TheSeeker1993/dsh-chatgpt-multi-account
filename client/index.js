@@ -1047,7 +1047,8 @@ window.__ModuleLoader__.load({
               h('button', { className: 'gl-btn', type: 'button', disabled: pending, onClick: () => setConfirming(false) }, text(t, 'cancel')))) : null))
     }
 
-    const SUBAGENT_MODELS = Object.freeze(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'])
+    const PUBLIC_MODEL_ADDITIONS = Object.freeze(['gpt-6.3-astra', 'gpt-5.5'])
+    const SUBAGENT_MODELS = Object.freeze(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', ...PUBLIC_MODEL_ADDITIONS])
     const SUBAGENT_SETTINGS = 'subagent-model-selection-settings'
     async function readSubagentSettings(remote) {
       const result = await remote.settings.describe()
@@ -1117,9 +1118,9 @@ window.__ModuleLoader__.load({
             h('button', { className: 'gl-btn', type: 'button', disabled: busy || !state?.writable || state.configured, onClick: () => { setSaved(false); setConfirming(true) } }, text(t, 'setupAction')),
             h('button', { className: 'gl-btn', type: 'button', disabled: busy, onClick: load }, text(t, 'refresh'))))
     }
-    Object.assign(copy.ru, { setupTitle: 'Модели субагентов', setupReady: 'Настроено: доступны все 10 моделей ChatGPT.', setupNeeded: 'Требуется настройка.', setupAction: 'Настроить субагентов', setupNewChats: 'Применяется только к новым чатам. Субагенты наследуют выбранный аккаунт родителя.', setupConfirm: 'Включить выбор моделей и добавить эти 10 маршрутов? Остальные разрешения, включая openai-codex, сохранятся. Убрать ненужные маршруты можно в настройках Subagent.', setupSaved: 'Сохранено. Создайте новый чат, чтобы применить разрешения.', setupUnavailable: 'Настройки субагентов недоступны. Проверьте официальный плагин Subagent и обновите статус.', setupReadOnly: 'Настройки доступны только для чтения.', setupConflict: 'Настройки изменились параллельно. Обновите статус и подтвердите ещё раз.', setupFailed: 'Не удалось сохранить настройки. Обновите статус и повторите подтверждение.' })
-    Object.assign(copy.en, { setupTitle: 'Subagent models', setupReady: 'Configured: all 10 ChatGPT models available.', setupNeeded: 'Setup required.', setupAction: 'Set up subagents', setupNewChats: 'Applies only to new chats. Subagents inherit the parent’s selected account.', setupConfirm: 'Enable model selection and add these 10 routes? All other permissions, including openai-codex, remain unchanged. Remove unwanted routes in Subagent settings.', setupSaved: 'Saved. Start a new chat to apply permissions.', setupUnavailable: 'Subagent settings unavailable. Check the official Subagent plugin and refresh status.', setupReadOnly: 'Settings are read-only.', setupConflict: 'Settings changed concurrently. Refresh status and confirm again.', setupFailed: 'Could not save settings. Refresh status and confirm again.' })
-    Object.assign(copy.zh, { setupTitle: '子代理模型', setupReady: '已配置：全部 10 个 ChatGPT 模型可用。', setupNeeded: '需要配置。', setupAction: '配置子代理', setupNewChats: '仅适用于新会话。子代理继承父会话选择的账号。', setupConfirm: '启用模型选择并添加这 10 个路由？其他权限（包括 openai-codex）保持不变。可在 Subagent 设置中移除不需要的路由。', setupSaved: '已保存。请新建会话以应用权限。', setupUnavailable: '子代理设置不可用。请检查官方 Subagent 插件并刷新状态。', setupReadOnly: '设置为只读。', setupConflict: '设置已被其他操作修改。请刷新状态并重新确认。', setupFailed: '保存失败。请刷新状态并重新确认。' })
+    Object.assign(copy.ru, { setupTitle: 'Модели субагентов', setupReady: 'Настроено: разрешены все 12 маршрутов ChatGPT.', setupNeeded: 'Требуется настройка.', setupAction: 'Настроить субагентов', setupNewChats: 'Применяется только к новым чатам. Субагенты наследуют выбранный аккаунт родителя.', setupConfirm: 'Включить выбор моделей и добавить эти 12 маршрутов? Остальные разрешения, включая openai-codex, сохранятся. Убрать ненужные маршруты можно в настройках Subagent.', setupSaved: 'Сохранено. Создайте новый чат, чтобы применить разрешения.', setupUnavailable: 'Настройки субагентов недоступны. Проверьте официальный плагин Subagent и обновите статус.', setupReadOnly: 'Настройки доступны только для чтения.', setupConflict: 'Настройки изменились параллельно. Обновите статус и подтвердите ещё раз.', setupFailed: 'Не удалось сохранить настройки. Обновите статус и повторите подтверждение.' })
+    Object.assign(copy.en, { setupTitle: 'Subagent models', setupReady: 'Configured: all 12 ChatGPT routes are permitted.', setupNeeded: 'Setup required.', setupAction: 'Set up subagents', setupNewChats: 'Applies only to new chats. Subagents inherit the parent’s selected account.', setupConfirm: 'Enable model selection and add these 12 routes? All other permissions, including openai-codex, remain unchanged. Remove unwanted routes in Subagent settings.', setupSaved: 'Saved. Start a new chat to apply permissions.', setupUnavailable: 'Subagent settings unavailable. Check the official Subagent plugin and refresh status.', setupReadOnly: 'Settings are read-only.', setupConflict: 'Settings changed concurrently. Refresh status and confirm again.', setupFailed: 'Could not save settings. Refresh status and confirm again.' })
+    Object.assign(copy.zh, { setupTitle: '子代理模型', setupReady: '已配置：已允许全部 12 个 ChatGPT 路由。', setupNeeded: '需要配置。', setupAction: '配置子代理', setupNewChats: '仅适用于新会话。子代理继承父会话选择的账号。', setupConfirm: '启用模型选择并添加这 12 个路由？其他权限（包括 openai-codex）保持不变。可在 Subagent 设置中移除不需要的路由。', setupSaved: '已保存。请新建会话以应用权限。', setupUnavailable: '子代理设置不可用。请检查官方 Subagent 插件并刷新状态。', setupReadOnly: '设置为只读。', setupConflict: '设置已被其他操作修改。请刷新状态并重新确认。', setupFailed: '保存失败。请刷新状态并重新确认。' })
 
     const AUTO_WEB_SEARCH = 'model-aware-search'
     async function readWebSearchSetup(remote) {
@@ -1676,9 +1677,12 @@ window.__ModuleLoader__.load({
     Object.assign(copy.ru, { recommendedModel: 'рекомендуемая модель' })
     Object.assign(copy.en, { recommendedModel: 'recommended model' })
     Object.assign(copy.zh, { recommendedModel: '推荐模型' })
-    const availabilityExtensions = new Set(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra'])
+    const availabilityExtensions = new Set(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', ...PUBLIC_MODEL_ADDITIONS])
     function filterAvailableModels(models, available, currentModel) {
-      return models.filter(model => !availabilityExtensions.has(model.id) || available.has(model.id) || model.id === currentModel)
+      // Preserve the established picker order. A previous selection on its own is
+      // not evidence that a newly supported route is public for this account.
+      const existing = models.filter(model => !PUBLIC_MODEL_ADDITIONS.includes(model.id) && (!availabilityExtensions.has(model.id) || available.has(model.id) || model.id === currentModel))
+      return existing.concat(models.filter(model => PUBLIC_MODEL_ADDITIONS.includes(model.id) && available.has(model.id)))
     }
     const toCatalogModel = row => ({ id: row.id, name: row.id, reasoning: { efforts: (row.reasoningLevels ?? []).map(id => ({ id })), defaultEffort: row.defaultReasoning } })
     function accountSupportsPickerModel(id, catalog) {
@@ -1889,10 +1893,10 @@ window.__ModuleLoader__.load({
         inFlight.current = true; setSelecting(true); setError('')
         let changedAccount = false
         try {
+          if (account && (account.id !== selectedId || PUBLIC_MODEL_ADDITIONS.includes(model.id)) && !accountSupportsPickerModel(model.id, catalogCache.get(account.id) ?? emptyCatalog)) {
+            setError(text(t, 'pickerChooseCompatible')); return
+          }
           if (account && account.id !== selectedId) {
-            if (!accountSupportsPickerModel(model.id, catalogCache.get(account.id) ?? emptyCatalog)) {
-              setError(text(t, 'pickerChooseCompatible')); return
-            }
             await bindAccount(account)
             changedAccount = true
             setPreviewId(null)
@@ -1912,7 +1916,8 @@ window.__ModuleLoader__.load({
       const previewIsCurrent = tab === 'gpt' ? state.current?.provider === 'chatgpt-session' && previewAccount?.id === selectedId : state.current?.provider === provider
       const dynamicModels = availableCatalog.rows.filter(row => row.registration === 'registered').map(toCatalogModel)
       const models = tab === 'gpt' ? [...filterAvailableModels(nativeModels, availableModelIds, previewIsCurrent ? state.current?.model : null), ...dynamicModels.filter(row => !nativeModels.some(model => model.id === row.id))] : previewGroup?.models ?? []
-      const levels = previewIsCurrent && (tab !== 'gpt' || (selectedId && selectedAccount?.configured)) ? currentModel?.reasoning?.efforts ?? [] : []
+      const currentModelListed = tab !== 'gpt' || !PUBLIC_MODEL_ADDITIONS.includes(state.current?.model) || availableModelIds.has(state.current.model)
+      const levels = previewIsCurrent && currentModelListed && (tab !== 'gpt' || (selectedId && selectedAccount?.configured)) ? currentModel?.reasoning?.efforts ?? [] : []
       const displayedEffort = previewIsCurrent ? state.current?.reasoningEffort ?? currentModel?.reasoning?.defaultEffort : undefined
       const changeEffort = async effort => {
         if (busy || resetBusy || inFlight.current) return
@@ -2008,7 +2013,7 @@ window.__ModuleLoader__.load({
               }), reservedModels.map(id => h('span', { key: 'reserved:' + id, className: 'gl-model-cell', style: { visibility: 'hidden' }, 'aria-hidden': true }))),
                !simple && tab === 'gpt' && availableCatalog.rows.filter(row => row.registration === 'unconfirmed').map(row => h('p', { key: row.id, className: 'gl-note' }, row.id + ' — ' + text(t, 'catalogUnconfirmed'))),
               h('div', { className: 'gl-picker-footer' },
-                 tab === 'gpt' ? h(NewChatDefaults, { open, combo: newChatCombo(state.current, nativeModels, previewIsCurrent ? selectedAccount : null, displayedEffort, tab), disabled: !!locked, selecting, t }) : null,
+                 tab === 'gpt' ? h(NewChatDefaults, { open, combo: newChatCombo(state.current, nativeModels, previewIsCurrent && currentModelListed ? selectedAccount : null, displayedEffort, tab), disabled: !!locked, selecting, t }) : null,
                  activated ? h('label', { className: 'gl-new-chat-defaults gl-picker-admin-switch' },
                    h('input', { type: 'checkbox', role: 'switch', checked: !simple, disabled: resetBusy || selecting, onChange: event => {
                      if (resetBusy || inFlight.current) return
@@ -2199,11 +2204,11 @@ window.__ModuleLoader__.load({
         "cardResetCount": "リセット：{n}回",
         "cardResetCountHint": "Codex の利用枠を手動でリセットできる残り回数",
         "setupTitle": "サブエージェントのモデル",
-        "setupReady": "設定済み：10種類すべての ChatGPT モデルを利用できます。",
+        "setupReady": "設定済み：ChatGPT の全12件のルートが許可されています。",
         "setupNeeded": "設定が必要です。",
         "setupAction": "サブエージェントを設定",
         "setupNewChats": "新しいチャットにのみ適用されます。サブエージェントは親セッションで選択されたアカウントを引き継ぎます。",
-        "setupConfirm": "モデル選択を有効にし、この10件のルートを追加しますか？ openai-codex を含むその他の権限は変更されません。不要なルートはサブエージェント設定で削除してください。",
+        "setupConfirm": "モデル選択を有効にし、この12件のルートを追加しますか？ openai-codex を含むその他の権限は変更されません。不要なルートはサブエージェント設定で削除してください。",
         "setupSaved": "保存しました。権限を適用するには、新しいチャットを開始してください。",
         "setupUnavailable": "サブエージェント設定を利用できません。公式の Subagent プラグインを確認し、状態を更新してください。",
         "setupReadOnly": "設定は読み取り専用です。",
@@ -2389,11 +2394,11 @@ window.__ModuleLoader__.load({
         "cardResetCount": "Restablecimientos: {n}",
         "cardResetCountHint": "Restablecimientos manuales disponibles para los límites de Codex",
         "setupTitle": "Modelos de subagentes",
-        "setupReady": "Configuración lista: los 10 modelos de ChatGPT están disponibles.",
+        "setupReady": "Configuración lista: las 12 rutas de ChatGPT están permitidas.",
         "setupNeeded": "Se requiere configuración.",
         "setupAction": "Configurar subagentes",
         "setupNewChats": "Solo se aplica a los chats nuevos. Los subagentes heredan la cuenta seleccionada en la sesión principal.",
-        "setupConfirm": "¿Activar la selección de modelos y añadir estas 10 rutas? Los demás permisos, incluido openai-codex, no cambian. Puedes quitar las rutas que no quieras en la configuración de Subagent.",
+        "setupConfirm": "¿Activar la selección de modelos y añadir estas 12 rutas? Los demás permisos, incluido openai-codex, no cambian. Puedes quitar las rutas que no quieras en la configuración de Subagent.",
         "setupSaved": "Se guardó la configuración. Inicia un chat nuevo para aplicar los permisos.",
         "setupUnavailable": "La configuración de subagentes no está disponible. Comprueba el complemento oficial Subagent y actualiza el estado.",
         "setupReadOnly": "La configuración es de solo lectura.",
@@ -2579,11 +2584,11 @@ window.__ModuleLoader__.load({
         "cardResetCount": "Réinitialisations : {n}",
         "cardResetCountHint": "Réinitialisations manuelles disponibles pour les limites Codex",
         "setupTitle": "Modèles des sous-agents",
-        "setupReady": "Configuration terminée : les 10 modèles ChatGPT sont disponibles.",
+        "setupReady": "Configuration terminée : les 12 routes ChatGPT sont autorisées.",
         "setupNeeded": "Configuration requise.",
         "setupAction": "Configurer les sous-agents",
         "setupNewChats": "S’applique uniquement aux nouvelles discussions. Les sous-agents héritent du compte sélectionné par leur parent.",
-        "setupConfirm": "Activer le choix du modèle et ajouter ces 10 routes ? Toutes les autres autorisations, y compris openai-codex, restent inchangées. Vous pouvez retirer les routes dont vous n’avez pas besoin dans les paramètres de Subagent.",
+        "setupConfirm": "Activer le choix du modèle et ajouter ces 12 routes ? Toutes les autres autorisations, y compris openai-codex, restent inchangées. Vous pouvez retirer les routes dont vous n’avez pas besoin dans les paramètres de Subagent.",
         "setupSaved": "Paramètres enregistrés. Lancez une nouvelle discussion pour appliquer les autorisations.",
         "setupUnavailable": "Les paramètres des sous-agents sont indisponibles. Vérifiez le plugin officiel Subagent et actualisez l’état.",
         "setupReadOnly": "Les paramètres sont en lecture seule.",
@@ -2769,11 +2774,11 @@ window.__ModuleLoader__.load({
         "cardResetCount": "Zurücksetzungen: {n}",
         "cardResetCountHint": "Verfügbare manuelle Zurücksetzungen der Codex-Limits",
         "setupTitle": "Modelle für Subagenten",
-        "setupReady": "Eingerichtet: Alle 10 ChatGPT-Modelle sind verfügbar.",
+        "setupReady": "Eingerichtet: Alle 12 ChatGPT-Routen sind erlaubt.",
         "setupNeeded": "Einrichtung erforderlich.",
         "setupAction": "Subagenten einrichten",
         "setupNewChats": "Gilt nur für neue Chats. Subagenten übernehmen das ausgewählte Konto der übergeordneten Sitzung.",
-        "setupConfirm": "Die Modellauswahl aktivieren und diese 10 Routen hinzufügen? Alle anderen Berechtigungen, einschließlich openai-codex, bleiben unverändert. Entfernen Sie unerwünschte Routen in den Subagenten-Einstellungen.",
+        "setupConfirm": "Die Modellauswahl aktivieren und diese 12 Routen hinzufügen? Alle anderen Berechtigungen, einschließlich openai-codex, bleiben unverändert. Entfernen Sie unerwünschte Routen in den Subagenten-Einstellungen.",
         "setupSaved": "Gespeichert. Starten Sie einen neuen Chat, damit die Berechtigungen wirksam werden.",
         "setupUnavailable": "Die Subagenten-Einstellungen sind nicht verfügbar. Prüfen Sie das offizielle Subagenten-Plug-in und aktualisieren Sie den Status.",
         "setupReadOnly": "Die Einstellungen sind schreibgeschützt.",
@@ -2959,11 +2964,11 @@ window.__ModuleLoader__.load({
         "cardResetCount": "Redefinições: {n}",
         "cardResetCountHint": "Redefinições manuais disponíveis para os limites do Codex",
         "setupTitle": "Modelos dos subagentes",
-        "setupReady": "Configuração concluída: os 10 modelos do ChatGPT estão disponíveis.",
+        "setupReady": "Configuração concluída: as 12 rotas do ChatGPT estão permitidas.",
         "setupNeeded": "É preciso configurar.",
         "setupAction": "Configurar subagentes",
         "setupNewChats": "Aplica-se apenas a novos chats. Os subagentes herdam a conta selecionada na sessão pai.",
-        "setupConfirm": "Ativar a seleção de modelos e adicionar estas 10 rotas? Todas as outras permissões, incluindo openai-codex, permanecem inalteradas. Remova as rotas indesejadas nas configurações de subagentes.",
+        "setupConfirm": "Ativar a seleção de modelos e adicionar estas 12 rotas? Todas as outras permissões, incluindo openai-codex, permanecem inalteradas. Remova as rotas indesejadas nas configurações de subagentes.",
         "setupSaved": "Configurações salvas. Inicie um novo chat para aplicar as permissões.",
         "setupUnavailable": "As configurações de subagentes não estão disponíveis. Verifique o plugin oficial Subagent e atualize o status.",
         "setupReadOnly": "As configurações são somente leitura.",

@@ -6,7 +6,8 @@ import vm from 'node:vm'
 const settle = () => new Promise(resolve => setImmediate(resolve))
 const source = readFileSync(new URL('../client/index.js', import.meta.url), 'utf8')
 const nativeIds = ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']
-const extensions = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra']
+const additions = ['gpt-6.3-astra', 'gpt-5.5']
+const extensions = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', ...additions]
 const models = [...nativeIds, ...extensions].map(id => ({ id }))
 const report = rows => ({ checkedAt: 1, error: null, models: rows })
 const listed = (...ids) => report(ids.map(id => ({ id, visibility: 'list' })))
@@ -55,7 +56,7 @@ test('closed, other tab, unconfigured and missing accounts never request; open G
   assert.match(source, /previewIsCurrent \? state\.current\?\.model : null/)
 })
 
-test('only three extensions are filtered; visibility alone decides availability, never native flags', async () => {
+test('only five extensions are filtered; visibility alone decides availability, never native flags', async () => {
   const f = fixture(async () => response(report([
     ...nativeIds.map(id => ({ id, visibility: 'hide' })),
     { id: extensions[0], visibility: 'list', toolMode: 'unsupported', responsesLite: true, experimentalToolNames: [] },
@@ -65,6 +66,16 @@ test('only three extensions are filtered; visibility alone decides availability,
   assert.deepEqual(visible(f, f.render()), nativeIds)
   await settle()
   assert.deepEqual(visible(f, f.render()), [...nativeIds, extensions[0]])
+  f.unmount()
+})
+
+test('new models need list visibility from the preview account, even if marked current', async () => {
+  const f = fixture(async url => response(report(additions.map((id, i) => ({ id, visibility: url.endsWith('=a') === (i === 0) ? 'list' : 'hide' })))))
+  for (const [i, account] of ['a','b'].entries()) {
+    f.render(true, account); await settle()
+    const allowed = f.render(true, account)
+    assert.deepEqual(visible(f, allowed, additions[1-i]), [...nativeIds, additions[i]])
+  }
   f.unmount()
 })
 

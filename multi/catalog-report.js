@@ -3,8 +3,9 @@ import { grantOf, isExpired } from '../lib/quota/grant.js'
 import { catalogIdentity, confirmedCatalogModel } from './catalog-registration.js'
 import { MODEL_IDS } from './routing.js'
 
-export const CATALOG_REPORT_URL = 'https://chatgpt.com/backend-api/codex/models?client_version=0.166.0'
-const CLIENT_VERSION = '0.166.0'
+// Catalog discovery only: 0.177.1 is the ChatGPT sign-in baseline for GPT-6.3 Astra.
+const CLIENT_VERSION = '0.177.1'
+export const CATALOG_REPORT_URL = `https://chatgpt.com/backend-api/codex/models?client_version=${CLIENT_VERSION}`
 const MAX_BYTES = 2 * 1024 * 1024
 const safeWord = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(value) ? value : null
 const fail = code => { throw Object.assign(new Error(code), { code }) }
@@ -107,7 +108,9 @@ export function createCatalogReporter({ accounts, registry, nativeIds = [], fetc
       const identity = catalogIdentity(id, current.accountId)
       if (registry && lease.replayIdentity !== identity) fail('CATALOG_ACCOUNT_CHANGED')
       const models = summarizeCatalog(payload, ids, registry && (profiles => registry.replace(id, identity, profiles)))
-      return { checkedAt: now(), clientVersion: CLIENT_VERSION, models, error: null, retryAt: null }
+      const report = { checkedAt: now(), clientVersion: CLIENT_VERSION, models, error: null, retryAt: null }
+      recent.set(id, { report, identity, until: now() + 10000 })
+      return report
     } catch (error) {
       const code = stopped ? 'CATALOG_STOPPED' : controller.signal.aborted ? 'CATALOG_TIMEOUT' : SAFE_ERRORS.has(error?.code) ? error.code : 'CATALOG_NETWORK'
       return empty(code)
@@ -122,19 +125,21 @@ export function createCatalogReporter({ accounts, registry, nativeIds = [], fetc
       if (previous && previous.until > now()) {
         const report = structuredClone(previous.report)
         const registered = report.models.filter(model => model.registration === 'registered')
-        if (registered.length) return (async () => {
+        if (previous.identity) return (async () => {
           try {
             const current = grantOf(await accounts.recordStore(id).readRecord())
             if (stopped) return empty('CATALOG_STOPPED')
             const identity = current && catalogIdentity(id, current.accountId)
-            return registered.every(model => registry.allowed(id, identity, model.id)) ? report : empty('CATALOG_ACCOUNT_CHANGED')
+            if (identity === previous.identity && registered.every(model => registry.allowed(id, identity, model.id))) return report
+            if (recent.get(id) === previous) recent.delete(id)
+            return empty('CATALOG_ACCOUNT_CHANGED')
           } catch { return empty(stopped ? 'CATALOG_STOPPED' : 'CATALOG_ACCOUNT_CHANGED') }
         })()
         return Promise.resolve(report)
       }
       const work = run(id).then(report => {
         // A small anti-double-click cache only; reports are not model availability decisions.
-        if (!stopped && report.error !== 'CATALOG_THROTTLED') recent.set(id, { report, until: now() + 10000 })
+        if (!stopped && report.error && report.error !== 'CATALOG_THROTTLED') recent.set(id, { report, until: now() + 10000 })
         return structuredClone(report)
       }).finally(() => active.delete(id))
       active.set(id, work)
