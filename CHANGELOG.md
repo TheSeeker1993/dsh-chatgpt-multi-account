@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.10
+
+- Let the advanced picker use the available viewport height before scrolling. Keep the compact picker unchanged.
+
 ## 0.5.9
 
 - Offer account-limited 272K, 500K and 872K context budgets in the advanced picker only. Host model metadata and per-call accounting use the selected window; Codex receives the original model ID.

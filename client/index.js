@@ -1951,7 +1951,10 @@ window.__ModuleLoader__.load({
           const width = Math.min(440, window.innerWidth - edge * 2)
           const above = Math.max(0, box.top - edge - gap), below = Math.max(0, window.innerHeight - box.bottom - edge - gap)
           const upwards = above > below
-          const maxHeight = Math.max(80, Math.min(620, upwards ? above : below))
+          // Keep the compact picker anchored. The advanced picker may extend
+          // across the trigger before resorting to an internal scrollbar.
+          const maxHeight = simple ? Math.max(80, Math.min(620, upwards ? above : below))
+            : Math.max(1, window.innerHeight - edge * 2)
           node.style.width = width + 'px'
           node.style.setProperty('--gl-widget-height', maxHeight + 'px')
           const height = Math.min(node.getBoundingClientRect().height || maxHeight, maxHeight)
@@ -1968,7 +1971,7 @@ window.__ModuleLoader__.load({
           cancelAnimationFrame(frame); observer.disconnect()
           window.removeEventListener('resize', schedule); document.removeEventListener('scroll', schedule, true)
         }
-      }, [open, unavailable])
+      }, [open, unavailable, simple])
       React.useEffect(() => {
         if (!open) return
         const outside = event => {

@@ -35,6 +35,23 @@ test('basic functionality shares the existing advanced skin and gates only advan
   assert.match(source, /Math\.min\(440, window\.innerWidth - edge \* 2\)/)
 })
 
+test('advanced picker uses available height before scrolling and stays within the viewport', () => {
+  const start = source.indexOf('const place = () => {', source.indexOf('const node = dialog.current, anchor = trigger.current'))
+  const code = source.slice(start, source.indexOf('const schedule =', start))
+  function layout(innerHeight, top, contentHeight, simple = false) {
+    const style = { setProperty(key, value) { this[key] = value } }
+    const node = { style, dataset: {}, getBoundingClientRect: () => ({ height: contentHeight }) }
+    const anchor = { getBoundingClientRect: () => ({ top, bottom: top + 32, right: 650 }) }
+    vm.runInNewContext(code, { simple, node, anchor, window: { innerWidth: 1200, innerHeight } })
+    return [parseFloat(style.top), Math.min(contentHeight, parseFloat(style['--gl-widget-height']))]
+  }
+  assert.deepEqual(layout(1000, 900, 750), [143, 750])
+  assert.deepEqual(layout(800, 640, 750), [8, 750])
+  assert.deepEqual(layout(800, 180, 750), [42, 750])
+  assert.deepEqual(layout(600, 510, 750), [8, 584])
+  assert.deepEqual(layout(1000, 900, 750, true), [273, 620])
+})
+
 test('visible native-switch companions support checked, focus-visible, reduced-motion and high-contrast states', () => {
   assert.match(source, /input:checked \+ \.gl-switch-track/)
   assert.match(source, /input:focus-visible \+ \.gl-switch-track/)
