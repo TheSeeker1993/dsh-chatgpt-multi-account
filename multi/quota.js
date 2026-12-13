@@ -31,7 +31,7 @@ export function createAccountQuotaReader({ accounts, id, createModels, openaiCod
   const store = accounts.credentialStore(id)
   let stopped = false, failedIdentity, failedCode, retryAt = 0
   const pending = new Set()
-  const reader = new QuotaReader({ credentials: accounts.recordStore(id), cacheTtlMs, fetch,
+  const auth = {
     async refreshGrant(expected, signal) {
       const raw = await store.read('openai-codex')
       if (stopped || signal.aborted) fail('PLUGIN_STOPPED')
@@ -80,8 +80,14 @@ export function createAccountQuotaReader({ accounts, id, createModels, openaiCod
         fail(failedCode)
       }
     },
-  })
+  }
+  const reader = new QuotaReader({ credentials: accounts.recordStore(id), cacheTtlMs, fetch, refreshGrant: auth.refreshGrant })
   return {
+    // Called only during inference with the routing lease already held. No quota GET.
+    async refreshForDispatch(accountId, signal = new AbortController().signal) {
+      try { await auth.refreshGrant({ accountId }, signal) }
+      finally { while (pending.size) await Promise.allSettled([...pending]) }
+    },
     async read(refresh = false) {
       if (stopped) return empty('quota-stopped')
       let lease

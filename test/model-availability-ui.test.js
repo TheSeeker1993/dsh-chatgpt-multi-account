@@ -25,7 +25,7 @@ function fixture(fetch) {
   const context = vm.createContext({ window: { __ModuleLoader__: { load(v) { definition = v } } }, EventTarget, Event, AbortController, fetch, Date: { now: () => now } })
   const marker = '    function UnifiedPicker('
   assert.equal(source.split(marker).length, 2)
-  vm.runInContext(source.replace(marker, '    globalThis.helpers = {useAvailableCatalog, invalidateCatalog, filterAvailableModels};\n' + marker), context)
+  vm.runInContext(source.replace(marker, '    globalThis.helpers = {useAvailableCatalog, invalidateCatalog, filterAvailableModels, refreshCatalog, catalogCache};\n' + marker), context)
   definition.factory(() => React)
   return { ...context.helpers,
     render(enabled = true, accountId = 'a', configured = true) { cursor = 0; const ids = context.helpers.useAvailableCatalog(enabled, accountId, configured).ids; effects.splice(0).forEach(effect => effect()); return ids },
@@ -53,7 +53,7 @@ test('closed, other tab, unconfigured and missing accounts never request; open G
   g.unmount()
   assert.equal(calls[0].options.signal.aborted, false)
   assert.match(source, /useAvailableCatalog\(open && tab === 'gpt', previewAccount\?\.id, previewAccount\?\.configured\)/)
-  assert.match(source, /previewIsCurrent \? state\.current\?\.model : null/)
+  assert.match(source, /previewIsCurrent \? currentBase : null/)
 })
 
 test('only five extensions are filtered; visibility alone decides availability, never native flags', async () => {
@@ -90,16 +90,32 @@ test('new models need list visibility from the preview account, even if marked c
   f.unmount()
 })
 
-test('successful responses persist for the window lifetime; invalidated lookups can retry after errors', async () => {
+test('fresh results survive reopening; invalidated lookups can retry after errors', async () => {
   const calls = [], replies = [listed(...extensions), Error('offline'), listed(extensions[1])]
   const f = fixture(async (_path, options) => { calls.push(options); const reply = replies.shift(); if (reply instanceof Error) throw reply; return response(reply) })
   f.render(); await settle()
-  f.advance(3600000); f.render(false); assert.deepEqual(ids(f.render()), extensions)
+  f.advance(60000); f.render(false); assert.deepEqual(ids(f.render()), extensions)
   assert.equal(calls.length, 1)
   f.invalidateCatalog('a'); await settle()
   assert.deepEqual(ids(f.render()), [])
   f.render(false); f.render(); await settle()
   assert.deepEqual(ids(f.render()), [extensions[1]])
+  f.unmount()
+})
+
+test('manual refresh and reopening after expiry update the preview; failure preserves models but marks stale', async () => {
+  const replies = [listed(extensions[0]), listed(extensions[1]), { error: 'CATALOG_TIMEOUT' }, listed(extensions[2])]
+  const f = fixture(async () => response(replies.shift()))
+  f.render(); await settle()
+  await Promise.all([f.refreshCatalog('a', true), f.refreshCatalog('a', true)])
+  assert.deepEqual(ids(f.render()), [extensions[1]])
+  f.advance(300001); f.render(false); f.render(); await settle()
+  assert.deepEqual(ids(f.render()), [extensions[1]])
+  assert.equal(f.catalogCache.get('a').stale, true)
+  f.render(false); f.render(); await settle()
+  assert.deepEqual(ids(f.render()), [extensions[2]])
+  assert.equal(f.catalogCache.get('a').stale, undefined)
+  assert.match(source, /refreshCatalog\(previewAccount.id, true\)/)
   f.unmount()
 })
 

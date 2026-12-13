@@ -42,5 +42,5 @@ test('visible native-switch companions support checked, focus-visible, reduced-m
   assert.match(source, /@media\(prefers-reduced-motion:reduce\)\{\.gl-switch-track::before/)
   assert.match(source, /width:32px;height:20px/)
   assert.match(source, /min-height:30px/)
-  assert.equal((source.match(/className: 'gl-switch-track', 'aria-hidden': true/g) ?? []).length, 3)
+  assert.equal((source.match(/className: 'gl-switch-track', 'aria-hidden': true/g) ?? []).length, 4)
 })

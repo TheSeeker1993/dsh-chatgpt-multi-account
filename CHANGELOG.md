@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.9
+
+- Offer account-limited 272K, 500K and 872K context budgets in the advanced picker only. Host model metadata and per-call accounting use the selected window; Codex receives the original model ID.
+- Add catalog-aware Max and Ultra, plus a separate Persistent switch for GPT-6.3 Astra. Confirm expensive modes before first use in the picker and keep them out of new-chat defaults.
+- Adapt Codex reasoning modes locally in DSH. Persistent limits model requests to a 24-hour window per user turn within the running plugin, not an unattended cloud job.
+- Refresh expired OAuth grants before checking mode availability at dispatch. Refresh the picker catalog on demand, and prevent moving an active special mode to another account.
+
 ## 0.5.8
 
 - Add support for DSH 0.3.0-rc.1 while retaining the existing 0.2.2 range.

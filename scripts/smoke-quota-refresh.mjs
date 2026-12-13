@@ -4,6 +4,8 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createAccountQuotaReader } from '../multi/quota.js'
+import { createModeAccess } from '../multi/mode-access.js'
+import { catalogIdentity } from '../multi/catalog-registration.js'
 
 // Hard network fence. Auth is the real installed Models resolver, while only
 // its provider refresh function and quota endpoint are synthetic.
@@ -45,6 +47,23 @@ for (const disposeDuringRefresh of [false, true]) {
   assert.equal(card.message ?? card.status, disposeDuringRefresh ? 'quota-stopped' : 'logged-in')
   assert.equal(stored.refresh, 'synthetic-rotated')
   assert.equal(refreshCalls, 1); assert.equal(usageCalls, disposeDuringRefresh ? 0 : 1); assert.equal(leaseCount, 0)
+  if (!disposeDuringRefresh) {
+    stored.expires = 0
+    accounts.assertAccount = id => assert.equal(id, 'synthetic-local')
+    const check = createModeAccess(accounts, {
+      refreshForDispatch: (id, issuer, signal) => quota.refreshForDispatch(issuer, signal),
+      fetch: async (_url, init) => {
+        assert.ok(stored.expires > Date.now())
+        assert.equal(init.headers.authorization, 'Bearer synthetic-fresh')
+        return Response.json({ models: [{ slug: 'gpt-6.3-astra', visibility: 'list', supported_reasoning_levels: [{ effort: 'persistent' }] }] })
+      },
+    })
+    try {
+      const identity = catalogIdentity('synthetic-local', 'synthetic-issuer')
+      assert.equal(await bounded(check('synthetic-local', identity, 'gpt-6.3-astra', 'persistent')), 'disabled')
+      assert.equal(refreshCalls, 2); assert.equal(usageCalls, 1); assert.equal(leaseCount, 0)
+    } finally { await check.dispose() }
+  }
   quota.dispose()
 }
 console.log('Native quota smoke passed: installed Models.getAuth refresh + quota GET; rotated token persistence survives unload, zero inference, zero network, zero profile access.')

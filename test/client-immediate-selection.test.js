@@ -14,13 +14,13 @@ const reasoning = excerpt('      const changeEffort =', '      const filter = qu
 const publicModels = excerpt('    const PUBLIC_MODEL_ADDITIONS =', '    const SUBAGENT_MODELS =')
 const availability = excerpt('    const availabilityExtensions =', '    const catalogCache =')
 
-function fixture({ provider = 'chatgpt-session', model = 'standard', busy = false, resetBusy = false, confirmed = [], cached = [], failModel = false } = {}) {
+function fixture({ provider = 'chatgpt-session', model = 'standard', reasoningEffort = 'low', confirmedLevels = [], busy = false, resetBusy = false, confirmed = [], cached = [], failModel = false } = {}) {
   const calls = [], notices = []
-  const current = { provider, model, reasoningEffort: 'low' }
+  const current = { provider, model, reasoningEffort }
   const target = { id: 'target', configured: true }
   const emptyCatalog = { ids: new Set(), rows: [] }
   const catalogCache = new Map(cached.map(([accountId, ids]) => [accountId, { ids: new Set(ids), rows: [] }]))
-  const refreshCatalog = async id => { calls.push(['catalog', id]); catalogCache.set(id, { ids: new Set(confirmed), rows: [] }) }
+  const refreshCatalog = async id => { calls.push(['catalog', id]); catalogCache.set(id, { ids: new Set(confirmed), rows: confirmed.map(id => ({ id, reasoningLevels: confirmedLevels })) }); return catalogCache.get(id) }
   const directory = {
     store: { getSnapshot: () => ({ current }) },
     select: async value => { calls.push(['model', JSON.parse(JSON.stringify(value))]); return failModel ? { ok: false, error: { message: 'synthetic failure' } } : { ok: true } },
@@ -53,6 +53,20 @@ test('catalog-gated current model requires evidence for the clicked account befo
     await allowed.pickAccount(allowed.target)
     assert.deepEqual(allowed.calls, [['catalog', 'target'], ['bind', 'target']])
   }
+})
+
+test('ordinary Max rebinds only if the new account confirms Max for that same model', async () => {
+  const model = 'gpt-6.2-sol'
+  for (const supported of [true, false]) {
+    const f = fixture({ model, reasoningEffort: 'max', cached: [['target', [model]]], confirmed: [model], confirmedLevels: supported ? ['max'] : ['high'] })
+    await f.pickAccount(f.target)
+    assert.deepEqual(f.calls, supported ? [['catalog', 'target'], ['bind', 'target']] : [['catalog', 'target']])
+    assert.deepEqual(f.notices, supported ? [] : ['effortBeforeSwitch'])
+  }
+  const f = fixture({ model, reasoningEffort: 'persistent' })
+  await f.pickAccount(f.target)
+  assert.deepEqual(f.calls, [])
+  assert.deepEqual(f.notices, ['effortBeforeSwitch'])
 })
 
 test('new model click refuses an unlisted route on both bound and preview accounts', async () => {

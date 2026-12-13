@@ -48,7 +48,7 @@ test('four finite extensions use exact IDs, observed contexts and explicit API r
     assert.deepEqual(model.inputLimits, template.inputLimits)
     assert.deepEqual(model.cost, { input, output, cacheRead, cacheWrite,
       tiers: [{ inputTokensAbove: 272000, input: input * 2, output: output * 1.5, cacheRead: cacheRead * 2, cacheWrite: cacheWrite * 2 }] })
-    assert.deepEqual(model.thinkingLevelMap, { off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: id === 'gpt-6.3-astra' ? 'max' : null })
+    assert.deepEqual(model.thinkingLevelMap, { off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' })
     assert.ok(Object.isFrozen(model))
     assert.ok(Object.isFrozen(model.input))
     assert.ok(Object.isFrozen(model.cost))

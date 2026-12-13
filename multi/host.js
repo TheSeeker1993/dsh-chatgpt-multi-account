@@ -27,7 +27,7 @@ export async function installMultiAccount(ctx, config) {
   await accounts.initialize()
   services = await createAccountServices(ctx, accounts, config.cacheTtlMs)
   const catalogRegistry = createCatalogRegistry(MODEL_IDS)
-  await installRouting(ctx, accounts, catalogRegistry)
+  await installRouting(ctx, accounts, catalogRegistry, (id, issuer, signal) => services.entry(id).quota.refreshForDispatch(issuer, signal))
   await installChatDefaults(ctx, accounts)
   await installCatalogReport(ctx, accounts, catalogRegistry)
   installResetEndpoint(ctx, accounts, { onConsumed: id => services.entry(id).quota.forget() })

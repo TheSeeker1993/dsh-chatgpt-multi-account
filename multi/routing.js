@@ -1,3 +1,6 @@
+import { modeProfiles } from './codex-modes.js'
+import { contextRoutes, contextDescriptor, contextProfiles } from './context-windows.js'
+
 export const SESSION_PROVIDER = 'chatgpt-session'
 const NATIVE_PROVIDER = 'openai-codex'
 export const MODEL_IDS = Object.freeze([
@@ -6,18 +9,20 @@ export const MODEL_IDS = Object.freeze([
   'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5',
 ])
 
+const contexts = contextRoutes(MODEL_IDS)
+
 // Finite catalog extension, not arbitrary model aliases. Contexts were observed in
 // the account's Codex catalog; output limits/API reference prices come from
 // https://developers.openai.com/api/docs/models/{model-id}.md (2026-11-18).
 // API prices are estimates for accounting, not the cost of ChatGPT OAuth quota.
 const BASE_EFFORTS = Object.freeze({ off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: null })
-const ASTRA_63_EFFORTS = Object.freeze({ ...BASE_EFFORTS, max: 'max' })
-export const modelEfforts = id => id === 'gpt-6.3-astra' ? ASTRA_63_EFFORTS : BASE_EFFORTS
+const MAX_EFFORTS = Object.freeze({ ...BASE_EFFORTS, max: 'max' })
+export const modelEfforts = id => MODEL_IDS.includes(id) && id !== 'gpt-5.5' ? MAX_EFFORTS : BASE_EFFORTS
 
 const MODEL_EXTENSIONS = Object.freeze({
   // Codex bundled catalog 219674a (2026-12-12): default window, not the optional 872k maximum.
   // API output/pricing cross-checked against the OpenAI entry on models.dev. DSH only offers
-  // the text/image Responses path and native reasoning enums (no ultra/persistent delegation).
+  // the text/image Responses path. Codex modes are translated separately per request.
   'gpt-6.3-astra': Object.freeze({ name: 'GPT-6.3 Astra', contextWindow: 272000, input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }),
   'gpt-6.2-sol': Object.freeze({ name: 'GPT-6.2 Sol', contextWindow: 500000, input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }),
   'gpt-6.2-astra': Object.freeze({ name: 'GPT-6.2 Astra', contextWindow: 272000, input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }),
@@ -55,6 +60,7 @@ function nativeRequest(options, accountId) {
           const tagged = replayState?.response
           return { ...message, source: {
             ...source, provider: NATIVE_PROVIDER,
+            ...(source.provider === SESSION_PROVIDER && contexts.get(source.model) ? { model: contexts.base(source.model) } : {}),
             ...(tagged?.gptLinkAccount === accountId && tagged?.format === 'dsh-gpt-link/account-v1'
               ? { replayState: { ...replayState, response: tagged.nativeResponse } } : {}),
           } }
@@ -97,9 +103,36 @@ export function commonProfiles(nativeProvider, resolveRetryPolicy, registered = 
   })]])
 }
 
+function sessionModel(model) {
+  const result = { ...model, provider: SESSION_PROVIDER }
+  if (!model.reasoning?.efforts || modelEfforts(model.id) !== MAX_EFFORTS || model.id.endsWith('-luna')) return result
+  const efforts = [...model.reasoning.efforts, { id: 'ultra', name: 'Ultra' }]
+  if (model.id === 'gpt-6.3-astra') efforts.push({ id: 'persistent', name: 'Persistent' })
+  return { ...result, reasoning: { ...model.reasoning, efforts } }
+}
+
+const DAY = 86400000
+const deadlineFailure = () => failure('REASONING_DEADLINE_EXCEEDED', 'Persistent: истёк срок в 24 часа. Упростите задачу или добавьте контекст.')
+
 /** Dependency injection keeps routing/lease behavior testable without importing the Host runtime. */
-export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry }, accounts) {
+export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry, checkMode, now = Date.now }, accounts) {
   const delegates = new Map()
+  // Same user turn across tool calls and retries. No history or account data goes to disk.
+  const deadlines = new Map()
+  function deadlineFor(options, identity) {
+    const user = options.messages.findLast(message => message.role === 'user')
+    const key = JSON.stringify([options.sessionId, identity, options.model])
+    const prior = deadlines.get(key)
+    if (prior && (!user?.id || prior.turn === user.id)) return prior.until
+    if (options.purpose) return now() + DAY
+    if (!prior && deadlines.size >= 4096) {
+      for (const [id, entry] of deadlines) if (entry.until < now() - DAY) deadlines.delete(id)
+    }
+    if (!prior && deadlines.size >= 4096) throw failure('MODE_CAPACITY', 'Persistent session limit reached')
+    const until = now() + DAY
+    deadlines.set(key, { turn: user?.id, until })
+    return until
+  }
   const delegateFor = id => {
     if (typeof id !== 'string' || !id) throw failure('SESSION_ACCOUNT_REQUIRED', 'Select a ChatGPT account for this session')
     if (!delegates.has(id)) delegates.set(id, makeAccountAdapter(accounts.credentialStore(id)))
@@ -108,18 +141,18 @@ export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountA
   return new class extends LlmAdapter {
     providerInfo() { return { id: SESSION_PROVIDER, name: 'ChatGPT (session account)' } }
     providerRetryPolicy() { return metadataAdapter.providerRetryPolicy(NATIVE_PROVIDER) }
-    imageRequestTarget(_provider, model, image) { return metadataAdapter.imageRequestTarget(NATIVE_PROVIDER, model, image) }
+    imageRequestTarget(_provider, model, image) { return metadataAdapter.imageRequestTarget(NATIVE_PROVIDER, contexts.base(model), image) }
     async listModels() {
       // DSH selectModel requires the ID in this account-less list. Only sanitized
       // profiles are advertised here; authorization is verified under a lease.
-      return (await metadataAdapter.listModels(NATIVE_PROVIDER)).map(model => ({ ...model, provider: SESSION_PROVIDER }))
+      return (await metadataAdapter.listModels(NATIVE_PROVIDER)).map(sessionModel).flatMap(contexts.list)
     }
     async resolveModel(_provider, model, signal) {
-      return { ...await metadataAdapter.resolveModel(NATIVE_PROVIDER, model, signal), provider: SESSION_PROVIDER }
+      return contextDescriptor(sessionModel(await metadataAdapter.resolveModel(NATIVE_PROVIDER, contexts.base(model), signal)), contexts.get(model))
     }
     async prepareCall(_provider, model, signal) {
-      const prepared = await metadataAdapter.prepareCall(NATIVE_PROVIDER, model, signal)
-      return { model: { ...prepared.model, provider: SESSION_PROVIDER }, stream: options => this.stream(options) }
+      const prepared = await metadataAdapter.prepareCall(NATIVE_PROVIDER, contexts.base(model), signal)
+      return { model: contextDescriptor(sessionModel(prepared.model), contexts.get(model)), stream: options => this.stream(options) }
     }
     async *stream(options) {
       if (options.provider !== SESSION_PROVIDER) throw failure('NO_ADAPTER', 'Unexpected ChatGPT provider route')
@@ -131,16 +164,44 @@ export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountA
       const lease = accounts.acquireSession
         ? await accounts.acquireSession(options.sessionId)
         : { accountId: await accounts.resolveSession(options.sessionId), release() {} }
+      let timeout, timer
       try {
         options.signal?.throwIfAborted()
         if (registry?.has(options.model) && !registry.allowed(lease.accountId, lease.replayIdentity, options.model)) {
           throw failure('UNKNOWN_MODEL', 'Catalog model is not confirmed for the bound ChatGPT account')
         }
-        const adapter = delegateFor(lease.accountId)
-        const prepared = await adapter.prepareCall(NATIVE_PROVIDER, options.model, options.signal)
-        options.signal?.throwIfAborted()
         const replayIdentity = lease.replayIdentity ?? lease.accountId
-        for await (const chunk of prepared.stream(nativeRequest(options, replayIdentity))) {
+        const request = nativeRequest(options, replayIdentity)
+        const route = contexts.get(options.model)
+        if (route) request.model = route.model
+        else if (options.model?.includes('--ctx-')) throw failure('UNKNOWN_MODEL', 'Unknown context window')
+        const mode = options.reasoningEffort
+        const special = mode === 'persistent' || mode === 'ultra'
+        const gated = special || (mode === 'max' && request.model !== 'gpt-6.3-astra')
+        let variant = route ? { route } : undefined
+        if (gated || route) {
+          const wire = await checkMode(lease.accountId, replayIdentity, request.model, gated ? mode : undefined, options.signal, route?.size)
+          options.signal?.throwIfAborted()
+          if (special) {
+            // PiAiAdapter validates its own enum before invoking the provider.
+            request.reasoningEffort = mode === 'persistent' ? 'high' : wire
+            variant = { ...variant, mode, wire, model: request.model }
+            if (mode === 'persistent') {
+              variant.deadline = deadlineFor(request, replayIdentity)
+              const remaining = variant.deadline - now()
+              if (remaining <= 0) throw deadlineFailure()
+              timeout = new AbortController()
+              timer = setTimeout(() => timeout.abort(deadlineFailure()), remaining)
+              timer.unref?.()
+              request.signal = options.signal ? AbortSignal.any([options.signal, timeout.signal]) : timeout.signal
+            }
+          }
+        }
+        const adapter = variant ? makeAccountAdapter(accounts.credentialStore(lease.accountId), variant) : delegateFor(lease.accountId)
+        const prepared = await adapter.prepareCall(NATIVE_PROVIDER, request.model, request.signal)
+        request.signal?.throwIfAborted()
+        for await (const chunk of prepared.stream(request)) {
+          request.signal?.throwIfAborted()
           // Native response IDs/signatures can be account-bound. Preserve replay only
           // when the next dispatch authenticates as the same explicitly bound account.
           yield chunk.type === 'finish' && chunk.replayState
@@ -150,7 +211,12 @@ export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountA
               } } }
             : chunk
         }
+        request.signal?.throwIfAborted()
+      } catch (error) {
+        if (timeout?.signal.aborted || (timeout && /reasoning_deadline_exceeded/i.test(error?.message))) throw deadlineFailure()
+        throw error
       } finally {
+        clearTimeout(timer)
         await lease.release()
       }
     }
@@ -158,7 +224,7 @@ export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountA
 }
 
 /** Install a separate route; the existing openai-codex adapter and its grant remain untouched. */
-export async function installRouting(ctx, accounts, registry) {
+export async function installRouting(ctx, accounts, registry, refreshForDispatch) {
   const [{ LlmAdapter, resolveRetryPolicy, resolveImageAttachmentAccess }, { PiAiAdapter }, { openaiCodexProvider }] = await Promise.all([
     ctx.loader.import('@deepseek-ai/dsh-llm'),
     ctx.loader.import('@deepseek-ai/dsh-llm-pi-ai'),
@@ -175,8 +241,12 @@ export async function installRouting(ctx, accounts, registry) {
   }
   // Never discover another account's ambient environment credentials.
   const authContext = { env: async () => undefined, fileExists: async () => false }
-  const makeAccountAdapter = credentials => new PiAiAdapter({
-    profiles: currentProfiles,
+  const makeAccountAdapter = (credentials, variant) => new PiAiAdapter({
+    profiles: variant ? () => {
+      const base = currentProfiles()
+      const scoped = variant.route ? contextProfiles(base, variant.route) : base
+      return variant.mode ? modeProfiles(scoped, variant.mode, variant.wire, variant.deadline, variant.model) : scoped
+    } : currentProfiles,
     resolveApiKey: async () => undefined,
     auth: { credentials, authContext },
     resolveAttachments: () => ctx.get('attachments'),
@@ -189,6 +259,9 @@ export async function installRouting(ctx, accounts, registry) {
     modify: async () => { throw failure('NO_CREDENTIAL_STORE', 'Catalog does not authenticate') },
     delete: async () => { throw failure('NO_CREDENTIAL_STORE', 'Catalog does not authenticate') },
   })
-  const adapter = createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry }, accounts)
+  const { createModeAccess } = await import('./mode-access.js')
+  const checkMode = createModeAccess(accounts, { refreshForDispatch })
+  ctx.effect(() => () => checkMode.dispose(), 'dsh-gpt-link: reasoning catalog')
+  const adapter = createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry, checkMode }, accounts)
   return ctx.llm.registerAdapter([SESSION_PROVIDER], adapter)
 }

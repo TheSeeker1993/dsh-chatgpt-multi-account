@@ -108,7 +108,7 @@ test('session route resolves admitted metadata but starts no delegate for unauth
   }, { acquireSession: async () => ({ accountId: account, replayIdentity: issuer, release: () => { released++ } }),
     credentialStore: id => id })
   assert.equal((await adapter.resolveModel('chatgpt-session', ID)).id, ID)
-  assert.deepEqual(await adapter.listModels(), [{ ...model, provider: 'chatgpt-session' }, { id: MODEL_IDS[0], provider: 'chatgpt-session' }])
+  assert.deepEqual((await adapter.listModels()).filter(row => !row.id.includes('--ctx-')), [{ ...model, provider: 'chatgpt-session' }, { id: MODEL_IDS[0], provider: 'chatgpt-session' }])
   const attempt = () => adapter.stream({ provider: 'chatgpt-session', sessionId: 'synthetic', model: ID, messages: [] }).next()
   await assert.rejects(attempt(), { code: 'UNKNOWN_MODEL' })
   account = 'a'

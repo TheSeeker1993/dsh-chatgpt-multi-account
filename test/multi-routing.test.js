@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createRoutingAdapter, SESSION_PROVIDER, commonProfiles, MODEL_IDS } from '../multi/routing.js'
 
-function fixture({ fail = false } = {}) {
+function fixture({ fail = false, checkMode, now } = {}) {
   const events = []
   const bindings = new Map([['s1', 'a'], ['s2', 'b']])
   const metadataAdapter = {
@@ -12,11 +12,11 @@ function fixture({ fail = false } = {}) {
     providerRetryPolicy: () => ({}),
   }
   const adapter = createRoutingAdapter({
-    LlmAdapter: class {}, metadataAdapter,
-    makeAccountAdapter: store => ({
+    LlmAdapter: class {}, metadataAdapter, checkMode, now,
+    makeAccountAdapter: (store, variant) => ({
       prepareCall: async (_p, model) => ({
         stream: async function* (options) {
-          events.push({ store, model, options })
+          events.push({ store, model, options, variant })
           if (fail) throw new Error('provider failed')
           yield { account: store.id }
           yield { type: 'finish', replayState: { response: { id: 'native-response' }, blocks: [] } }
@@ -49,6 +49,73 @@ test('parallel sessions use separate stores and preserve durable request', async
   assert.equal(dispatch[0].options.provider, 'openai-codex')
   assert.equal(dispatch[0].options.messages[0].source.provider, 'openai-codex')
   assert.equal(events.filter(e => typeof e === 'string' && e.startsWith('release')).length, 2)
+})
+
+test('Persistent keeps its original deadline across tool calls and releases on expiry; new turns start fresh', async () => {
+  let time = 1
+  const { adapter, events } = fixture({ now: () => time, checkMode: async () => 'disabled' })
+  const turn = id => ({ ...request('s1'), model: 'gpt-6.3-astra', reasoningEffort: 'persistent', messages: [{ role: 'user', id }] })
+  const run = async options => {
+    await Array.fromAsync(adapter.stream(options))
+    return events.findLast(event => event.variant)?.variant.deadline
+  }
+  const original = turn('first')
+  const deadline = await run(original)
+  assert.equal(deadline, 86400001)
+  time += 3600000
+  assert.equal(await run({ ...original, messages: [...original.messages, { role: 'tool' }] }), deadline)
+  assert.equal(original.reasoningEffort, 'persistent')
+  time = deadline
+  await assert.rejects(run(original), { code: 'REASONING_DEADLINE_EXCEEDED' })
+  assert.equal(events.at(-1), 'release:s1:a')
+  assert.equal(await run(turn('second')), deadline + 86400000)
+})
+
+test('active Persistent stream survives a long pause, stops at deadline or user abort, and releases its lease', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { adapter, events } = fixture({ now: () => 0, checkMode: async () => 'disabled' })
+  const run = (id, signal) => adapter.stream({ ...request('s1'), signal, model: 'gpt-6.3-astra', reasoningEffort: 'persistent', messages: [{ role: 'user', id }] })
+  const first = run('a')
+  await first.next()
+  const signal = events.find(e => e.variant).options.signal
+  t.mock.timers.tick(86400000 - 1)
+  assert.equal(signal.aborted, false)
+  t.mock.timers.tick(1)
+  assert.equal(signal.aborted, true)
+  await assert.rejects(first.next(), { code: 'REASONING_DEADLINE_EXCEEDED' })
+  assert.equal(events.at(-1), 'release:s1:a')
+  const caller = new AbortController()
+  const second = run('b', caller.signal)
+  await second.next()
+  caller.abort()
+  await assert.rejects(second.next(), { name: 'AbortError' })
+  assert.equal(events.at(-1), 'release:s1:a')
+})
+
+test('identity-free input does not lock subsequent user messages to an expired deadline', async () => {
+  let time = 0
+  const { adapter } = fixture({ now: () => time, checkMode: async () => 'disabled' })
+  const run = id => Array.fromAsync(adapter.stream({ ...request('s1'), model: 'gpt-6.3-astra', reasoningEffort: 'persistent', messages: [{ role: 'user', id }] }))
+  await run(undefined)
+  time += 86400001
+  await run('new-user-message')
+})
+
+test('special mode is private to the checked dispatch and rejected modes do not generate', async () => {
+  const { adapter, events } = fixture({ checkMode: async (account, identity, model, mode) => {
+    assert.equal(account, identity)
+    if (account !== 'a') throw Error('unavailable')
+    assert.equal(mode, 'ultra')
+    return 'xhigh'
+  } })
+  const run = (id, reasoningEffort) => Array.fromAsync(adapter.stream({ ...request(id), model: 'gpt-6.2-sol', reasoningEffort }))
+  await Promise.all([run('s1', 'ultra'), run('s1', 'medium')])
+  await assert.rejects(run('s2', 'ultra'), /unavailable/)
+  assert.equal(events.at(-1), 'release:s2:b')
+  const calls = events.filter(event => event.options)
+  assert.equal(calls.length, 2)
+  assert.equal(calls.find(c => !c.variant).options.reasoningEffort, 'medium')
+  assert.deepEqual(calls.find(c => c.variant).variant, { mode: 'ultra', wire: 'xhigh', model: 'gpt-6.2-sol' })
 })
 
 test('binding is captured once and lease releases on early consumer return', async () => {

@@ -1,13 +1,27 @@
 // Run with the installed Electron runtime (ELECTRON_RUN_AS_NODE=1).
 // Uses only synthetic credentials; never reads the user's credential store.
 import assert from 'node:assert/strict'
+import { zstdDecompressSync } from 'node:zlib'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { apply } from '../index.js'
 import { checkAccountSelectBridge, checkFetchBridge } from './check-fetch-bridge.mjs'
 // Hard fence: even a regression in auth/quota wiring cannot reach real endpoints.
-globalThis.fetch = async () => { throw new Error('Synthetic runtime smoke forbids all network calls') }
+globalThis.WebSocket = undefined
+let syntheticMode, wire
+globalThis.fetch = async (url, init) => {
+  if (!syntheticMode) throw new Error('Synthetic runtime smoke forbids all network calls')
+  if (String(url).startsWith('https://chatgpt.com/backend-api/codex/models?')) return Response.json({ models: [
+    { slug: 'gpt-6.3-astra', visibility: 'list', context_window: 272000, max_context_window: 872000, multi_agent_reasoning_effort: 'xhigh',
+      supported_reasoning_levels: ['high', 'xhigh', 'max', 'ultra', 'persistent'].map(effort => ({ effort })) },
+  ] })
+  assert.equal(String(url), 'https://chatgpt.com/backend-api/codex/responses')
+  assert.equal(wire, undefined)
+  wire = JSON.parse(Buffer.from(new Headers(init.headers).get('content-encoding') === 'zstd' ? zstdDecompressSync(init.body) : init.body).toString())
+  const response = { id: 'response_synthetic', status: 'completed', output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } }
+  return new Response(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+}
 const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
 async function runtimeImport(name) {
   if (name.startsWith('@earendil-works/pi-ai')) {
@@ -61,12 +75,22 @@ assert.equal(routeSpecs.has('/api/chatgpt-model-probe'), false)
 await checkFetchBridge(routeSpecs.get('/api/chatgpt-catalog-report'))
 assert.deepEqual((await routes.get('/api/chatgpt-catalog-report')(new Request('http://dsh.internal/api/chatgpt-catalog-report?accountId=not-configured'))).headers.get('cache-control'), 'no-store')
 const models = await adapter.listModels('chatgpt-session')
-assert.equal(models.filter(model => model.id !== 'gpt-5.5').length, 11)
+assert.equal(models.filter(model => model.id !== 'gpt-5.5' && !model.id.includes('--ctx-')).length, 11)
+assert.equal(models.filter(model => model.id.includes('--ctx-')).length, 22)
+for (const { id } of models.filter(m => m.id !== 'gpt-5.5')) {
+  const [base, suffix] = id.split('--ctx-')
+  const expected = suffix ? Number.parseInt(suffix) * 1000 : ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra'].includes(base) ? 500000 : 272000
+  const info = await adapter.resolveModel('chatgpt-session', id)
+  assert.equal(info.id, id)
+  assert.equal(info.context.contextWindow, expected)
+  assert.deepEqual((await adapter.prepareCall('chatgpt-session', id)).model, info)
+}
 for (const id of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra']) {
   const listed = models.find(model => model.id === id)
   assert.ok(listed)
   const candidate = await adapter.prepareCall('chatgpt-session', id)
-  assert.deepEqual(candidate.model.reasoning.efforts.map(e => e.id), ['low', 'medium', 'high', 'xhigh', ...(id === 'gpt-6.3-astra' ? ['max'] : [])])
+  assert.deepEqual(candidate.model.reasoning.efforts.map(e => e.id), ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', ...(id === 'gpt-6.3-astra' ? ['persistent'] : [])])
+  assert.deepEqual(candidate.model.reasoning.efforts, (await adapter.resolveModel('chatgpt-session', id)).reasoning.efforts)
   assert.equal(candidate.model.id, id)
   assert.equal(candidate.model.provider, 'chatgpt-session')
 }
@@ -109,6 +133,21 @@ await listeners.get('agent/created')({ source: 'resume', agent: {
   model: { select(value) { selection = value } },
 } })
 assert.equal(selection, undefined)
+const payload = Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'synthetic' } })).toString('base64url')
+records.set(`dsh-gpt-link/account-${id}`, { kind: 'grant', payload: { type: 'oauth', access: `e30.${payload}.fake`, refresh: 'fake', accountId: 'synthetic', expires: Date.now() + 3600000 } })
+for (const [mode, effort, suffix = ''] of [['persistent', 'disabled'], ['ultra', 'xhigh'], ['persistent', 'disabled', '--ctx-872k'], ['ultra', 'xhigh', '--ctx-500k'], ['high', 'high', '--ctx-872k']]) {
+  syntheticMode = mode
+  wire = undefined
+  const model = 'gpt-6.3-astra' + suffix
+  const call = await adapter.prepareCall('chatgpt-session', model)
+  const chunks = await Array.fromAsync(call.stream({ provider: 'chatgpt-session', model, sessionId: 'synthetic-session', reasoningEffort: mode,
+    messages: [{ role: 'user', id: 'test-turn', content: [{ type: 'text', text: 'Test' }] }] }))
+  assert.equal(wire.reasoning.effort, effort)
+  assert.equal(wire.model, 'gpt-6.3-astra')
+  assert.equal(wire.context_window, undefined)
+  assert.ok(chunks.some(chunk => chunk.type === 'finish'))
+  syntheticMode = undefined
+}
 assert.equal((await call('/api/chatgpt-accounts', { action: 'remove', accountId: id })).status, 200)
 assert.equal(records.size, 0)
 for (const dispose of effects.reverse()) await dispose()

@@ -12,7 +12,7 @@ export const catalogIdentity = (localId, issuerId) => createHash('sha256').updat
 // released catalog is assumed to implement this. Never use metadata as config.
 export function confirmedCatalogModel(row) {
   const id = row?.slug, proof = row?.dsh_adapter_compatibility
-  if (typeof id !== 'string' || !/^gpt-[a-z0-9][a-z0-9.-]{0,75}$/.test(id) || row.visibility !== 'list') return
+  if (typeof id !== 'string' || id.includes('--ctx-') || !/^gpt-[a-z0-9][a-z0-9.-]{0,75}$/.test(id) || row.visibility !== 'list') return
   if (proof?.version !== 1 || proof.api !== CODEX_API || proof.auth !== 'openai-codex-oauth'
     || proof.base_url !== CODEX_BASE_URL || proof.endpoint !== '/codex/responses'
     || proof.streaming !== 'sse' || proof.tools !== 'json-schema-function'

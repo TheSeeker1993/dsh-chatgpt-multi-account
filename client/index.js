@@ -1409,6 +1409,15 @@ window.__ModuleLoader__.load({
 .gl-picker-list .reset-choice-expiry{font-size:9px;line-height:12px}
 .gl-picker-list .reset-choice-cards{gap:5px;padding:5px 2px 3px}
 .gl-picker-list .gl-efforts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding-top:3px}
+.gl-picker-list .gl-efforts[data-six=true]{grid-template-columns:repeat(3,minmax(0,1fr))}
+.gl-efforts .gl-context{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(66px,1fr));gap:5px;align-items:center}
+.gl-context>span,.gl-context>small{grid-column:1/-1;line-height:1.35;color:var(--dsw-alias-label-secondary);font-size:10px}
+.gl-efforts .gl-persistent,.gl-efforts .gl-effort-consent{grid-column:1/-1;margin:0}
+.gl-efforts .gl-persistent{flex-wrap:wrap;row-gap:2px}
+.gl-efforts .gl-persistent small{font-size:10px;color:var(--dsw-alias-label-secondary)}
+.gl-efforts .gl-effort-consent{display:flex;flex-wrap:wrap;gap:5px;color:var(--dsw-alias-label-primary);line-height:1.4}
+.gl-efforts .gl-effort-consent>span{flex-basis:100%}
+.gl-picker-list .gl-efforts[data-persistent=true] .gl-effort-button:disabled{opacity:.52;filter:grayscale(1);cursor:default}
 .gl-picker-list .gl-efforts>span{grid-column:1/-1;font-size:10px;margin:0;line-height:14px}
 .gl-picker-list .gl-effort-button,.gl-picker-list .gl-model-cell{position:relative;isolation:isolate;overflow:hidden;box-sizing:border-box;display:flex;align-items:center;justify-content:center;border:1px solid var(--dsw-alias-border-l3);border-radius:9px;background:var(--dsw-alias-bg-layer-1);padding:5px 6px;color:var(--dsw-alias-label-primary);font-size:11px;line-height:16px;min-height:30px;height:30px;cursor:pointer}
 .gl-picker-list .gl-effort-button[aria-pressed=true],.gl-picker-list .gl-model-cell[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-state-business-primary) 30%,transparent)}
@@ -1619,6 +1628,8 @@ window.__ModuleLoader__.load({
     Object.assign(copy.zh, { defaultsLabel: '用于新会话', defaultsTitle: '仅为未来新会话保存此账号、当前 ChatGPT 模型和推理强度', defaultsLoading: '正在加载新会话设置…', defaultsError: '新会话设置不可用，请重新打开选择器。', defaultsUnavailable: '请选择可用的 ChatGPT 模型和已配置账号。' })
 
     function newChatCombo(current, nativeModels, account, reasoningEffort, tab) {
+      if (current?.model?.includes('--ctx-')) return null
+      if (reasoningEffort === 'persistent' || reasoningEffort === 'ultra') return null
       const nativeModel = current?.provider === 'chatgpt-session' && nativeModels.find(model => model.id === current.model)
       if (tab !== 'gpt' || !nativeModel || !account?.configured || typeof reasoningEffort !== 'string' || !nativeModel.reasoning?.efforts?.some(level => level.id === reasoningEffort)) return null
       return { accountId: account.id, model: nativeModel.id, reasoningEffort }
@@ -1678,6 +1689,41 @@ window.__ModuleLoader__.load({
     Object.assign(copy.en, { recommendedModel: 'recommended model' })
     Object.assign(copy.zh, { recommendedModel: '推荐模型' })
     const availabilityExtensions = new Set(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', ...PUBLIC_MODEL_ADDITIONS])
+    const contextSizes = [272, 500, 872]
+    const defaultContext = id => ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra'].includes(id) ? 500 : 272
+    function baseModelId(id) {
+      if (typeof id !== 'string') return id
+      const alias = /^(.+)--ctx-(272|500|872)k$/.exec(id)
+      return alias && SUBAGENT_MODELS.includes(alias[1]) && Number(alias[2]) !== defaultContext(alias[1]) ? alias[1] : id
+    }
+    const customContext = current => current?.provider === 'chatgpt-session' && baseModelId(current.model) !== current.model
+    function contextChoices(id, models, catalog) {
+      const base = baseModelId(id)
+      if (!SUBAGENT_MODELS.includes(base)) return []
+      const defaultSize = defaultContext(base)
+      const rows = catalog.rows.filter(row => row.id === base && row.visibility === 'list')
+      const fresh = !catalog.stale && rows.length === 1 && Number.isFinite(catalog.checkedAt) && Date.now() - catalog.checkedAt < 300000
+      const ceiling = fresh ? Math.max(...[rows[0].contextWindow, rows[0].maxContextWindow].map(n => Number.isSafeInteger(n) ? n : 0)) : 0
+      return contextSizes.flatMap(size => {
+        const target = size === defaultSize ? base : `${base}--ctx-${size}k`
+        if (target !== base && (size * 1000 > ceiling || !models.some(model => model.id === target))) return []
+        return [{ id: target, size, isDefault: target === base }]
+      })
+    }
+    function catalogEffort(model, effort) {
+      return effort === 'persistent' || effort === 'ultra' || (effort === 'max' && baseModelId(model) !== 'gpt-6.3-astra')
+    }
+    function availableEfforts(model, catalog) {
+      const base = baseModelId(model.id)
+      const advertised = !catalog.stale && catalog.rows.find(row => row.id === base)?.reasoningLevels
+      return (model.reasoning?.efforts ?? []).filter(({ id }) => !catalogEffort(base, id) || (
+        Array.isArray(advertised) && advertised.includes(id) && SUBAGENT_MODELS.includes(base) &&
+        (id !== 'persistent' || base === 'gpt-6.3-astra') && (id !== 'ultra' || !base.endsWith('-luna'))
+      ))
+    }
+    function accountEffortLocked(current) {
+      return current?.provider === 'chatgpt-session' && catalogEffort(current.model, current.reasoningEffort)
+    }
     function filterAvailableModels(models, available, currentModel) {
       // Rank only visible models. A previous selection cannot grant access to new routes.
       const visible = models.filter(({ id }) => id !== 'gpt-5.5' && (PUBLIC_MODEL_ADDITIONS.includes(id)
@@ -1687,6 +1733,7 @@ window.__ModuleLoader__.load({
     }
     const toCatalogModel = row => ({ id: row.id, name: row.id, reasoning: { efforts: (row.reasoningLevels ?? []).map(id => ({ id })), defaultEffort: row.defaultReasoning } })
     function accountSupportsPickerModel(id, catalog) {
+      id = baseModelId(id)
       if (availabilityExtensions.has(id)) return catalog.ids.has(id)
       if (SUBAGENT_MODELS.includes(id)) return true
       return catalog.rows.some(row => row.id === id && row.registration === 'registered')
@@ -1701,19 +1748,28 @@ window.__ModuleLoader__.load({
       catalogCache.delete(accountId)
       catalogEvents.dispatchEvent(new Event('invalidated'))
     }
-    function refreshCatalog(accountId) {
-      if (catalogCache.has(accountId)) return
+    function refreshCatalog(accountId, force = false) {
       const pending = catalogRequests.get(accountId)
       if (pending) return pending.done
+      const cached = catalogCache.get(accountId)
+      if (!force && cached && !cached.stale && Date.now() - cached.checkedAt < 300000) return cached
       const controller = new AbortController()
       catalogRequests.set(accountId, controller)
       return controller.done = request('api/chatgpt-catalog-report?accountId=' + encodeURIComponent(accountId), undefined, controller.signal).then(report => {
-        if (controller.signal.aborted || report?.error || !Number.isFinite(report?.checkedAt) || !Array.isArray(report?.models) ||
-          !report.models.every(row => row && typeof row.id === 'string' && (row.visibility === null || typeof row.visibility === 'string'))) return
+        if (controller.signal.aborted) return
+        if (report?.error || !Number.isFinite(report?.checkedAt) || !Array.isArray(report?.models) ||
+          !report.models.every(row => row && typeof row.id === 'string' && (row.visibility === null || typeof row.visibility === 'string'))) throw Error('CATALOG_UNAVAILABLE')
         const rows = report.models.filter(row => row.visibility === 'list')
-        catalogCache.set(accountId, { checkedAt: Date.now(), ids: new Set(rows.map(row => row.id)), rows })
+        const catalog = { checkedAt: Date.now(), ids: new Set(rows.map(row => row.id)), rows }
+        catalogCache.set(accountId, catalog)
         catalogEvents.dispatchEvent(new Event('changed'))
-      }).catch(() => {}).finally(() => {
+        return catalog
+      }).catch(() => {
+        if (controller.signal.aborted) return
+        // Keep the previous model list visible but never grant new modes from stale data.
+        catalogCache.set(accountId, { ...(cached ?? emptyCatalog), stale: true })
+        catalogEvents.dispatchEvent(new Event('changed'))
+      }).finally(() => {
         if (catalogRequests.get(accountId) === controller) catalogRequests.delete(accountId)
       })
     }
@@ -1729,6 +1785,68 @@ window.__ModuleLoader__.load({
         return () => { catalogEvents.removeEventListener('changed', changed); catalogEvents.removeEventListener('invalidated', invalidated) }
       }, [enabled, accountId, configured])
       return configured ? catalogCache.get(accountId) ?? emptyCatalog : emptyCatalog
+    }
+
+    // Keep consent and the return level in this window only, across picker remounts.
+    // The active selection itself always comes from the session's ModelDirectory.
+    const effortHistory = new Map()
+    function rememberEffort(scope, effort, previous) {
+      const history = effortHistory.get(scope) ?? {}
+      if (effort === 'persistent') history.previous = previous
+      history[effort] = true
+      effortHistory.delete(scope)
+      effortHistory.set(scope, history)
+      if (effortHistory.size > 256) effortHistory.delete(effortHistory.keys().next().value)
+    }
+    function ContextButtons({ t, choices, current, selecting, disabled, changeContext }) {
+      return h('div', { className: 'gl-context', role: 'group', 'aria-label': text(t, 'contextLabel') },
+        h('span', null, text(t, 'contextLabel')),
+        choices.map(({ id, size, isDefault }, index) => {
+          const label = `${size}k` + (isDefault ? ` · ${text(t, 'contextDefault')}` : '')
+          return h(ResetChoiceCard, { key: id, type: 'button', className: 'gl-effort-button', blocked: selecting,
+            disabled: !selecting && disabled, 'aria-pressed': current === id, title: label, 'aria-label': label,
+            onClick: () => void changeContext(id) }, h(MiniCardOrb, { seed: index + 7 }), h('span', { className: 'gl-mini-label' }, label))
+        }), h('small', null, text(t, 'contextHint')))
+    }
+    function EffortPanel({ t, scope, levels, displayedEffort, fallback, selecting, disabled, changeEffort, contextButtons }) {
+      const [pending, setPending] = React.useState(null)
+      const returnFocus = React.useRef(null)
+      const history = effortHistory.get(scope)
+      const persistent = !!scope && displayedEffort === 'persistent'
+      const canEnable = !!scope && levels.some(level => level.id === 'persistent')
+      const buttons = scope ? levels.filter(level => level.id !== 'persistent') : levels
+      const restore = [history?.previous, fallback, 'medium', ...buttons.map(level => level.id)]
+        .find(id => (id !== 'ultra' || id === history?.previous) && buttons.some(level => level.id === id))
+      const consent = pending && !disabled && !selecting && levels.some(level => level.id === pending) ? pending : null
+      React.useEffect(() => {
+        if (consent || selecting) return
+        if (pending) setPending(null)
+        const target = returnFocus.current
+        returnFocus.current = null
+        if (!disabled && target?.isConnected && document.activeElement === document.body) target.focus()
+      }, [consent, pending, disabled, selecting, displayedEffort])
+      const chooseLevel = async (id, confirmed = false, restoring = false, origin) => {
+        if (selecting || disabled || !id || id === displayedEffort || (persistent && !restoring)) return
+        if (origin) returnFocus.current = origin
+        const expensive = scope && (id === 'persistent' || id === 'ultra')
+        if (expensive && !history?.[id] && !confirmed && !persistent) { setPending(id); return }
+        setPending(null)
+        const success = await changeEffort(id, restoring)
+        if (success && expensive) rememberEffort(scope, id, displayedEffort)
+      }
+      return h('div', { className: 'gl-efforts', role: 'group', 'aria-label': text(t, 'pickerReasoning'), 'data-six': !!scope && buttons.length === 6, 'data-persistent': persistent },
+        buttons.map((level, index) => h(ResetChoiceCard, { className: 'gl-effort-button', type: 'button', key: level.id, blocked: selecting,
+          disabled: persistent || (!selecting && disabled), 'aria-pressed': displayedEffort === level.id, onClick: e => void chooseLevel(level.id, false, false, e?.currentTarget) },
+          h(MiniCardOrb, { seed: index + 1 }), h('span', { className: 'gl-mini-label' }, level.id))),
+        canEnable || persistent ? h('label', { className: 'gl-new-chat-defaults gl-persistent' },
+          h('input', { type: 'checkbox', role: 'switch', checked: persistent, disabled: disabled || selecting || (persistent && !restore),
+            onChange: e => void chooseLevel(persistent ? restore : 'persistent', false, persistent, e?.currentTarget) }),
+          h('span', { className: 'gl-switch-track', 'aria-hidden': true }), h('span', null, text(t, 'persistentLabel')), h('small', null, text(t, 'effortCost'))) : null,
+        consent ? h('div', { className: 'gl-effort-consent' },
+          h('span', { role: 'alert' }, text(t, consent === 'persistent' ? 'persistentWarning' : 'ultraWarning')),
+          h('button', { type: 'button', className: 'gl-btn', autoFocus: true, onClick: () => setPending(null) }, text(t, 'cancel')),
+          h('button', { type: 'button', className: 'gl-btn', onClick: () => void chooseLevel(consent, true) }, text(t, 'effortEnable'))) : null,
+        contextButtons)
     }
 
     function UnifiedPicker({ t, sessionId, useSession, directory, locked }) {
@@ -1766,7 +1884,9 @@ window.__ModuleLoader__.load({
       const availableCatalog = useAvailableCatalog(open && tab === 'gpt', previewAccount?.id, previewAccount?.configured)
       const availableModelIds = availableCatalog.ids
       const group = state.groups.find(g => g.id === state.current?.provider)
-      const currentModel = group?.models.find(m => m.id === state.current?.model) ?? (state.current?.provider === 'chatgpt-session' && previewAccount?.id === selectedId ? availableCatalog.rows.filter(row => row.id !== 'gpt-5.5' && row.registration === 'registered').map(toCatalogModel).find(row => row.id === state.current?.model) : undefined)
+      const custom = customContext(state.current)
+      const currentBase = custom ? baseModelId(state.current.model) : state.current?.model
+      const currentModel = group?.models.find(m => m.id === state.current?.model) ?? (custom ? group?.models.find(m => m.id === currentBase) : undefined) ?? (state.current?.provider === 'chatgpt-session' && previewAccount?.id === selectedId ? availableCatalog.rows.filter(row => row.id !== 'gpt-5.5' && row.registration === 'registered').map(toCatalogModel).find(row => row.id === state.current?.model) : undefined)
       const loadQuota = React.useCallback(async (ids, force = false, signal) => {
         await Promise.all(ids.map(async id => {
           const previous = quotaRequests.current.get(id)
@@ -1865,18 +1985,47 @@ window.__ModuleLoader__.load({
         setTab(next); setQuery('')
       }
       const close = () => { if (!inFlight.current && !resetBusy) { setOpen(false); trigger.current?.focus() } }
-      const bindAccount = async account => {
+      const bindAccount = async (account, verifiedMax) => {
+        const current = directory.store.getSnapshot().current
+        if (customContext(current)) {
+          setPreviewId(null)
+          throw new Error(text(t, 'contextBeforeSwitch'))
+        }
+        if (accountEffortLocked(current) && !(current.reasoningEffort === 'max' && verifiedMax === current.model)) {
+          setPreviewId(null)
+          throw new Error(text(t, 'effortBeforeSwitch'))
+        }
         // Publish the POST snapshot immediately, even if a follow-up read fails.
         if (!await mutate({ action: 'select', sessionId, accountId: account.id })) throw new Error(text(t, 'pickerBindingUnknown'))
       }
       const pickAccount = async account => {
         if (locked || resetBusy || inFlight.current || !snapshot || !account.configured) return
-        setError(''); setQuery(''); setPreviewId(account.id)
+        setError(''); setQuery('')
         // During generation an account card can still show quotas and reset options, but never rebind.
-        if (busy || account.id === selectedId) return
+        if (busy || account.id === selectedId) { setPreviewId(account.id); return }
         inFlight.current = true; setSelecting(true)
         try {
           const current = directory.store.getSnapshot().current
+          if (customContext(current)) {
+            setPreviewId(null)
+            setError(text(t, 'contextBeforeSwitch')); return
+          }
+          if (accountEffortLocked(current)) {
+            setPreviewId(null)
+            // Special orchestration must be exited explicitly. Ordinary Max can
+            // move only with fresh evidence for this exact model on the target.
+            if (current.reasoningEffort === 'max') {
+              const target = await refreshCatalog(account.id, true)
+              const latest = directory.store.getSnapshot().current
+              const levels = target?.rows.find(row => row.id === current.model)?.reasoningLevels
+              if (latest?.provider === current.provider && latest.model === current.model && latest.reasoningEffort === 'max' &&
+                target === catalogCache.get(account.id) && !target?.stale && Array.isArray(levels) && levels.includes('max')) {
+                await bindAccount(account, current.model); return
+              }
+            }
+            setError(text(t, 'effortBeforeSwitch')); return
+          }
+          setPreviewId(account.id)
           if (current?.provider === 'chatgpt-session') {
             if (!accountSupportsPickerModel(current.model, catalogCache.get(account.id) ?? emptyCatalog)) await refreshCatalog(account.id)
             const latest = directory.store.getSnapshot().current
@@ -1903,7 +2052,13 @@ window.__ModuleLoader__.load({
             setPreviewId(null)
           }
           const preferredEffort = state.current?.reasoningEffort
-          const effort = model.reasoning?.efforts?.some(level => level.id === preferredEffort) ? preferredEffort : model.reasoning?.defaultEffort
+          const same = !changedAccount && state.current?.provider === provider && state.current?.model === model.id
+          if (same && accountEffortLocked(state.current)) return
+          const gpt = provider === 'chatgpt-session'
+          const carry = !accountEffortLocked(state.current) && (!gpt || !catalogEffort(model.id, preferredEffort))
+          const fallback = model.reasoning?.defaultEffort
+          const effort = carry && model.reasoning?.efforts?.some(level => level.id === preferredEffort) ? preferredEffort
+            : gpt && catalogEffort(model.id, fallback) ? model.reasoning?.efforts?.find(level => !catalogEffort(model.id, level.id))?.id : fallback
           const result = await directory.select({ provider, model: model.id, ...(effort ? { reasoningEffort: effort } : {}) })
           if (!result.ok) throw new Error(result.error?.message ?? 'Selection failed')
         } catch (e) {
@@ -1915,19 +2070,55 @@ window.__ModuleLoader__.load({
       const previewGroup = otherGroups.find(g => g.id === otherProvider) ?? otherGroups.find(g => g.id === state.current?.provider) ?? otherGroups[0]
       const provider = tab === 'gpt' ? 'chatgpt-session' : previewGroup?.id
       const previewIsCurrent = tab === 'gpt' ? state.current?.provider === 'chatgpt-session' && previewAccount?.id === selectedId : state.current?.provider === provider
-      const dynamicModels = availableCatalog.rows.filter(row => row.registration === 'registered').map(toCatalogModel)
-      const models = tab === 'gpt' ? [...filterAvailableModels(nativeModels, availableModelIds, previewIsCurrent ? state.current?.model : null), ...dynamicModels.filter(row => !nativeModels.some(model => model.id === row.id))] : previewGroup?.models ?? []
-      const currentModelListed = tab !== 'gpt' || !PUBLIC_MODEL_ADDITIONS.includes(state.current?.model) || availableModelIds.has(state.current.model)
-      const levels = previewIsCurrent && currentModelListed && (tab !== 'gpt' || (selectedId && selectedAccount?.configured)) ? currentModel?.reasoning?.efforts ?? [] : []
-      const displayedEffort = previewIsCurrent ? state.current?.reasoningEffort ?? currentModel?.reasoning?.defaultEffort : undefined
-      const changeEffort = async effort => {
+      const dynamicModels = availableCatalog.rows.filter(row => row.registration === 'registered' && !row.id.includes('--ctx-')).map(toCatalogModel)
+      const canResetContext = tab === 'gpt' && custom && (previewIsCurrent || !selectedAccount?.configured)
+      // Even if discovery fails or the account disappears, clicking the active model
+      // must always clear its session-only context without rebinding an account.
+      const visibleIds = canResetContext ? new Set([...availableModelIds, currentBase]) : availableModelIds
+      const models = tab === 'gpt' ? [...filterAvailableModels(nativeModels, visibleIds, previewIsCurrent ? currentBase : null), ...dynamicModels.filter(row => !nativeModels.some(model => model.id === row.id))] : previewGroup?.models ?? []
+      const currentModelListed = tab !== 'gpt' || !PUBLIC_MODEL_ADDITIONS.includes(currentBase) || availableModelIds.has(currentBase)
+      // If an account was removed or signed out, permit exiting a session-only mode
+      // before binding another account, never enabling one from its preview catalog.
+      const exitOnly = tab === 'gpt' && snapshot && !selectedAccount?.configured && accountEffortLocked(state.current)
+      const displayedEffort = previewIsCurrent || exitOnly ? state.current?.reasoningEffort ?? currentModel?.reasoning?.defaultEffort : undefined
+      const effortScope = currentModel && exitOnly ? 'exit-only' : tab === 'gpt' && previewIsCurrent && selectedId && selectedAccount?.configured && currentModel
+        ? JSON.stringify([sessionId, selectedId, currentBase]) : null
+      // Stale or missing catalog data must never trap the user in an expensive mode.
+      const levels = exitOnly && currentModel ? availableEfforts(currentModel, emptyCatalog) : !previewIsCurrent ? [] : tab !== 'gpt' ? currentModel?.reasoning?.efforts ?? []
+        : effortScope && (currentModelListed || accountEffortLocked(state.current)) ? availableEfforts(currentModel, availableCatalog) : []
+      const contextChoicesForChat = !simple && tab === 'gpt' && currentModel && (canResetContext || (previewIsCurrent && selectedAccount?.configured))
+        ? contextChoices(state.current.model, group.models, previewIsCurrent && selectedAccount?.configured ? availableCatalog : emptyCatalog) : []
+      const changeContext = async target => {
+        if (!open || busy || resetBusy || inFlight.current || tab !== 'gpt' || state.current?.provider !== 'chatgpt-session') return
+        const latest = directory.store.getSnapshot().current
+        if (!latest || latest.provider !== state.current.provider || latest.model !== state.current.model || latest.reasoningEffort !== state.current.reasoningEffort || target === latest.model) return
+        if (target === currentBase) {
+          if (!canResetContext) return
+        } else {
+          if (simple || !previewIsCurrent || !selectedAccount?.configured || availableCatalog !== catalogCache.get(selectedId) ||
+            !contextChoices(latest.model, group.models, availableCatalog).some(choice => choice.id === target)) return
+        }
+        inFlight.current = true; setSelecting(true); setError('')
+        try {
+          const result = await directory.select({ provider: latest.provider, model: target, ...(latest.reasoningEffort ? { reasoningEffort: latest.reasoningEffort } : {}) })
+          if (!result.ok) throw new Error(result.error?.message ?? 'Selection failed')
+        } catch (e) { setError(e.message ?? 'Selection failed') }
+        finally { inFlight.current = false; setSelecting(false) }
+      }
+      const contextButtons = contextChoicesForChat.length && (custom || contextChoicesForChat.length > 1)
+        ? h(ContextButtons, { t, choices: contextChoicesForChat, current: state.current.model, selecting, disabled: !open || busy || resetBusy, changeContext }) : null
+      const changeEffort = async (effort, restoring = false) => {
         if (busy || resetBusy || inFlight.current) return
+        if (state.current?.provider === 'chatgpt-session' && displayedEffort === 'persistent' && !restoring) return
         // Reasoning changes only the active compatible model, never the provider or account.
         if (!levels.some(level => level.id === effort) || displayedEffort === effort) return
+        const latest = directory.store?.getSnapshot().current
+        if (latest && (latest.provider !== state.current.provider || latest.model !== currentModel.id || latest.reasoningEffort !== state.current.reasoningEffort)) return
         inFlight.current = true; setSelecting(true); setError('')
         try {
           const result = await directory.select({ provider: state.current.provider, model: currentModel.id, reasoningEffort: effort })
           if (!result.ok) throw new Error(result.error?.message ?? 'Selection failed')
+          return true
         } catch (e) {
           setError(e.message ?? 'Selection failed')
         } finally { inFlight.current = false; setSelecting(false) }
@@ -1972,7 +2163,8 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'gl-icon', 'aria-label': text(t, 'pickerRefresh'), 'aria-busy': refreshingAll, 'data-spin': refreshingAll ? 'true' : undefined, disabled: selecting || resetBusy || refreshingAll, onClick: async () => {
                 if(refreshAllLock.current)return
                 refreshAllLock.current=true;setRefreshingAll(true)
-                try { const ids=accounts.filter(a=>a.configured).map(a=>a.id); await Promise.all([directory.load().catch(e=>setError(e.message)),refresh(),loadQuota(ids,true),showResets ? loadResets(ids,true) : undefined]) }
+                 try { const ids=accounts.filter(a=>a.configured).map(a=>a.id); await Promise.all([directory.load().catch(e=>setError(e.message)),refresh(),loadQuota(ids,true),showResets ? loadResets(ids,true) : undefined,
+                   tab === 'gpt' && previewAccount?.configured ? refreshCatalog(previewAccount.id, true) : undefined]) }
                 finally {refreshAllLock.current=false;setRefreshingAll(false)}
               } }, RefreshIcon),
               h('button', { type: 'button', className: 'gl-icon', 'aria-label': text(t, 'pickerClose'), disabled: selecting || resetBusy, onClick: close }, CloseIcon)),
@@ -1980,6 +2172,7 @@ window.__ModuleLoader__.load({
             busy ? h('p', { className: 'gl-picker-info gl-picker-busy', role: 'status' }, text(t, 'pickerBusy')) : null,
             accountError ? h('p', { className: 'gl-picker-info', role: 'alert' }, accountError) : !snapshot ? h('p', { className: 'gl-picker-info', role: 'status' }, text(t, 'loading')) : !accounts.length ? h('p', { className: 'gl-picker-info' }, text(t, 'pickerEmptyAccounts')) : null,
             error || state.error ? h('p', { className: 'gl-picker-info', role: 'alert' }, error || state.error) : null,
+            tab === 'gpt' && availableCatalog.stale ? h('p', { className: 'gl-picker-info', role: 'status' }, text(t, 'catalogStale')) : null,
             adminModeFailed ? h('p', { className: 'gl-picker-info', role: 'alert' }, text(t, 'adminModeError')) : null,
              tab === 'gpt' && !busy && !selecting && !error && !accountError && accounts.some(account => account.configured) && (!selectedId || state.current?.provider !== 'chatgpt-session')
                ? h('p', { className: 'gl-picker-info', role: 'status' }, text(t, selectedId ? 'pickerBindingSaved' : 'pickerBindFirst')) : null,
@@ -1999,22 +2192,24 @@ window.__ModuleLoader__.load({
                  }) : h('li', null, text(t, 'pickerUnknown'))) : previewAccount?.configured ? h(ResetMenu, { key: previewAccount.id, t, accountId: previewAccount.id, accountLabel: previewAccount.label, autoOpen: true, selecting, disabled: resetUnavailable || selecting, onBusyChange: setResetBusy, onConsumed: id => { void loadQuota([id], true); void loadResets([id], true) } }) : null)
                 : h('select', { className: 'gl-input gl-compact-provider', value: previewGroup?.id ?? '', 'aria-label': text(t, 'otherProvidersBlock'), onChange: e => { setOtherProvider(e.target.value); setQuery('') } }, otherGroups.map(g => h('option', { value: g.id, key: g.id }, g.name))),
               levels.length ? sectionLabel('sectionEffort') : null,
-               levels.length ? h('div', { className: 'gl-efforts', role: 'group', 'aria-label': text(t, 'pickerReasoning') },
-                levels.map((level, index) => h(ResetChoiceCard, { className: 'gl-effort-button', type: 'button', key: level.id, blocked: selecting, disabled: !selecting && (busy || resetBusy), 'aria-pressed': displayedEffort === level.id, onClick: () => void changeEffort(level.id) }, h(MiniCardOrb, { seed: index + 1 }), h('span', { className: 'gl-mini-label' }, level.id)))) : null,
+               levels.length || contextButtons ? h(EffortPanel, { key: JSON.stringify([effortScope, open]), t, scope: effortScope, levels, displayedEffort, contextButtons,
+                 fallback: currentModel?.reasoning?.defaultEffort, selecting, disabled: !open || busy || resetBusy, changeEffort }) : null,
               sectionLabel('sectionModel', tab === 'gpt' && visibleModels.some(model => model.id === 'gpt-6.2-sol')
                  ? h('span', { className: 'gl-model-recommendation' }, ModelStar, '— ' + text(t, 'recommendedModel')) : null),
                h('div', { className: 'gl-model-grid' }, visibleModels.map(model => {
-                const recommended = simple && tab === 'gpt' && model.id === 'gpt-6.2-sol'
-                 const active = previewIsCurrent && state.current?.model === model.id
-                return h(ResetChoiceCard, { type: 'button', className: 'gl-model-cell', key: model.id, 'aria-pressed': active,
-                   'aria-label': recommended ? model.name + ' — ' + text(t, 'recommendedModel') : undefined,
-                  blocked: selecting, disabled: !selecting && (busy || resetBusy || (tab === 'gpt' && (!previewAccount?.configured || (!previewId && !selectedId)))),
-                  onClick: () => void choose(tab === 'gpt' ? previewAccount : null, provider, model) },
+                 const recommended = simple && tab === 'gpt' && model.id === 'gpt-6.2-sol'
+                 const restoreBase = canResetContext && currentBase === model.id
+                 const active = restoreBase || (previewIsCurrent && currentBase === model.id)
+                 const restoreLabel = restoreBase ? `${model.name} · ${text(t, 'contextLabel')}: ${state.current.model.split('--ctx-')[1]} → ${defaultContext(currentBase)}k (${text(t, 'contextDefault')})` : undefined
+                 return h(ResetChoiceCard, { type: 'button', className: 'gl-model-cell', key: model.id, 'aria-pressed': active,
+                   title: restoreLabel, 'aria-label': restoreLabel ?? (recommended ? model.name + ' — ' + text(t, 'recommendedModel') : undefined),
+                   blocked: selecting, disabled: !selecting && (busy || resetBusy || (!restoreBase && tab === 'gpt' && (!previewAccount?.configured || (!previewId && !selectedId)))),
+                   onClick: () => restoreBase ? void changeContext(currentBase) : void choose(tab === 'gpt' ? previewAccount : null, provider, model) },
                   h(MiniCardOrb, { seed: visibleModels.indexOf(model) + 5 }), h('span', { className: 'gl-mini-label' }, model.name), recommended ? ModelStar : null)
               }), reservedModels.map(id => h('span', { key: 'reserved:' + id, className: 'gl-model-cell', style: { visibility: 'hidden' }, 'aria-hidden': true }))),
-               !simple && tab === 'gpt' && availableCatalog.rows.filter(row => row.registration === 'unconfirmed').map(row => h('p', { key: row.id, className: 'gl-note' }, row.id + ' — ' + text(t, 'catalogUnconfirmed'))),
+                !simple && tab === 'gpt' && availableCatalog.rows.filter(row => row.registration === 'unconfirmed' && !row.id.includes('--ctx-')).map(row => h('p', { key: row.id, className: 'gl-note' }, row.id + ' — ' + text(t, 'catalogUnconfirmed'))),
               h('div', { className: 'gl-picker-footer' },
-                 tab === 'gpt' ? h(NewChatDefaults, { open, combo: newChatCombo(state.current, nativeModels, previewIsCurrent && currentModelListed ? selectedAccount : null, displayedEffort, tab), disabled: !!locked, selecting, t }) : null,
+                 tab === 'gpt' ? h(NewChatDefaults, { open, combo: newChatCombo(state.current, nativeModels, previewIsCurrent && currentModelListed && levels.some(level => level.id === displayedEffort) ? selectedAccount : null, displayedEffort, tab), disabled: !!locked, selecting, t }) : null,
                  activated ? h('label', { className: 'gl-new-chat-defaults gl-picker-admin-switch' },
                    h('input', { type: 'checkbox', role: 'switch', checked: !simple, disabled: resetBusy || selecting, onChange: event => {
                      if (resetBusy || inFlight.current) return
@@ -3040,6 +3235,31 @@ window.__ModuleLoader__.load({
       const [advancedActivation, advancedActivationHint, stale, refreshFailed, reauthRequired, tokenRejected] = values
       Object.assign(copy[lang], { advancedActivation, advancedActivationHint, 'quota-token-stale': stale, 'quota-refresh-failed': refreshFailed, 'quota-reauth-required': reauthRequired, 'quota-token-rejected': tokenRejected })
     }
+
+    for (const [lang, values] of Object.entries({
+      ru: ['Глубокий анализ (Persistent)', 'Больше токенов', 'Включить Persistent для этого чата? Работа до 24 ч возможна только при запущенном DSH. Расход токенов может значительно вырасти.', 'Включить Ultra для этого чата? Модель может поручать задачи разрешённым субагентам и расходовать значительно больше токенов.', 'Включить', 'Перед сменой аккаунта выберите уровень от low до xhigh. Если включён Persistent, сначала выключите его.', 'Не удалось обновить каталог моделей. Новые режимы временно недоступны.'],
+      en: ['Deep analysis (Persistent)', 'More tokens', 'Enable Persistent for this chat? Work can last up to 24 h only while DSH is running. Token usage may rise significantly.', 'Enable Ultra for this chat? The model may delegate to permitted subagents and use significantly more tokens.', 'Enable', 'Select low through xhigh before switching accounts. If Persistent is on, turn it off first.', 'Could not refresh the model catalog. New modes are temporarily unavailable.'],
+      zh: ['深度分析 (Persistent)', '更多令牌', '为此会话启用 Persistent？仅在 DSH 运行时可持续工作最多 24 小时，令牌用量可能大幅增加。', '为此会话启用 Ultra？模型可将任务委派给获准的子代理，令牌用量可能大幅增加。', '启用', '切换账号前请选择 low 到 xhigh 之间的等级。如已开启 Persistent，请先关闭。', '无法刷新模型目录。新模式暂不可用。'],
+      ja: ['深い分析 (Persistent)', 'トークン消費増', 'このチャットで Persistent を有効にしますか？DSH の起動中のみ最長 24 時間動作し、トークン消費量が大幅に増える場合があります。', 'このチャットで Ultra を有効にしますか？許可されたサブエージェントに作業を委任し、トークン消費量が大幅に増える場合があります。', '有効にする', 'アカウントを切り替える前に low から xhigh までのレベルを選択してください。Persistent がオンの場合は先にオフにします。', 'モデル一覧を更新できませんでした。新しいモードは一時的に利用できません。'],
+      es: ['Análisis profundo (Persistent)', 'Más tokens', '¿Activar Persistent para este chat? Puede trabajar hasta 24 h solo mientras DSH esté en ejecución. El consumo de tokens puede aumentar mucho.', '¿Activar Ultra para este chat? El modelo puede delegar en subagentes autorizados y consumir muchos más tokens.', 'Activar', 'Elige un nivel entre low y xhigh antes de cambiar de cuenta. Si Persistent está activo, desactívalo primero.', 'No se pudo actualizar el catálogo de modelos. Los modos nuevos no están disponibles temporalmente.'],
+      fr: ['Analyse approfondie (Persistent)', 'Plus de jetons', 'Activer Persistent pour cette discussion ? Le travail peut durer jusqu’à 24 h si DSH reste actif. La consommation de jetons peut fortement augmenter.', 'Activer Ultra pour cette discussion ? Le modèle peut déléguer aux sous-agents autorisés et consommer beaucoup plus de jetons.', 'Activer', 'Sélectionnez un niveau de low à xhigh avant de changer de compte. Si Persistent est actif, désactivez-le au préalable.', 'Impossible de mettre à jour le catalogue des modèles. Les nouveaux modes sont momentanément indisponibles.'],
+      de: ['Tiefenanalyse (Persistent)', 'Mehr Token', 'Persistent für diesen Chat aktivieren? Die Arbeit kann bis zu 24 Stunden dauern, solange DSH läuft. Der Tokenverbrauch kann deutlich steigen.', 'Ultra für diesen Chat aktivieren? Das Modell kann Aufgaben an zugelassene Subagenten delegieren und deutlich mehr Token verbrauchen.', 'Aktivieren', 'Wählen Sie vor dem Kontowechsel eine Stufe von low bis xhigh. Wenn Persistent aktiv ist, schalten Sie es zuerst aus.', 'Der Modellkatalog konnte nicht aktualisiert werden. Neue Modi sind vorübergehend nicht verfügbar.'],
+      pt: ['Análise profunda (Persistent)', 'Mais tokens', 'Ativar Persistent nesta conversa? Pode trabalhar por até 24 h apenas com o DSH em execução. O consumo de tokens pode aumentar muito.', 'Ativar Ultra nesta conversa? O modelo pode delegar tarefas aos subagentes autorizados e consumir muito mais tokens.', 'Ativar', 'Escolha um nível entre low e xhigh antes de trocar de conta. Se Persistent estiver ativo, desative-o primeiro.', 'Não foi possível atualizar o catálogo de modelos. Os novos modos estão temporariamente indisponíveis.'],
+    })) {
+      const [persistentLabel, effortCost, persistentWarning, ultraWarning, effortEnable, effortBeforeSwitch, catalogStale] = values
+      Object.assign(copy[lang], { persistentLabel, effortCost, persistentWarning, ultraWarning, effortEnable, effortBeforeSwitch, catalogStale })
+    }
+
+    for (const [lang, [contextLabel, contextDefault, contextHint, contextBeforeSwitch]] of Object.entries({
+      ru: ['Окно контекста', 'База', 'Большой контекст может быстрее расходовать лимит.', 'Перед сменой аккаунта нажмите текущую модель, чтобы вернуть стандартный контекст.'],
+      en: ['Context window', 'Default', 'Longer contexts may use more quota.', 'Click the active model to restore its default context before switching accounts.'],
+      zh: ['上下文窗口', '默认', '较长的上下文可能会消耗更多配额。', '切换账号前，点击当前模型恢复默认上下文。'],
+      ja: ['コンテキスト長', '既定', '長いコンテキストは利用枠をより多く消費することがあります。', 'アカウントを切り替える前に現在のモデルを押して既定の長さに戻してください。'],
+      es: ['Ventana de contexto', 'Normal', 'Un contexto más largo puede consumir más cuota.', 'Pulsa el modelo activo para restaurar el contexto predeterminado antes de cambiar de cuenta.'],
+      fr: ['Fenêtre de contexte', 'Défaut', 'Un contexte plus long peut consommer plus de quota.', 'Avant de changer de compte, cliquez sur le modèle actif pour rétablir le contexte par défaut.'],
+      de: ['Kontextfenster', 'Standard', 'Ein längerer Kontext kann mehr Kontingent verbrauchen.', 'Klicken Sie vor dem Kontowechsel auf das aktive Modell, um den Standardkontext wiederherzustellen.'],
+      pt: ['Janela de contexto', 'Padrão', 'Um contexto maior pode consumir mais cota.', 'Clique no modelo ativo para restaurar o contexto padrão antes de trocar de conta.'],
+    })) Object.assign(copy[lang], { contextLabel, contextDefault, contextHint, contextBeforeSwitch })
 
     // Selection feedback is shared by all DSH languages.
     for (const [lang, values] of Object.entries({

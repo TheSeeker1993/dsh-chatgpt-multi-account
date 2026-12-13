@@ -7,12 +7,13 @@ import { MODEL_IDS } from './routing.js'
 const CLIENT_VERSION = '0.177.1'
 export const CATALOG_REPORT_URL = `https://chatgpt.com/backend-api/codex/models?client_version=${CLIENT_VERSION}`
 const MAX_BYTES = 2 * 1024 * 1024
+const WIRE_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
 const safeWord = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(value) ? value : null
 const fail = code => { throw Object.assign(new Error(code), { code }) }
 const SAFE_ERRORS = new Set(['CATALOG_SIGNED_OUT', 'CATALOG_TOKEN_EXPIRED', 'CATALOG_AUTH_REJECTED', 'CATALOG_THROTTLED', 'CATALOG_HTTP', 'CATALOG_PAYLOAD', 'CATALOG_TOO_LARGE', 'CATALOG_TIMEOUT', 'CATALOG_NETWORK', 'CATALOG_STOPPED', 'CATALOG_ACCOUNT_CHANGED', 'ACCOUNT_NOT_FOUND', 'ACCOUNT_SIGNED_OUT', 'LOGIN_IN_PROGRESS', 'PLUGIN_STOPPED'])
 
 /** Never forward raw server objects, prompts, headers, compatibility claims or grants. */
-export function summarizeCatalog(payload, nativeIds, register) {
+export function summarizeCatalog(payload, nativeIds, register, omitDuplicates = false) {
   if (!payload || !Array.isArray(payload.models) || payload.models.length > 1000) fail('CATALOG_PAYLOAD')
   const seen = new Set(), duplicate = new Set()
   for (const row of payload.models) {
@@ -25,10 +26,13 @@ export function summarizeCatalog(payload, nativeIds, register) {
   seen.clear()
   return payload.models.flatMap(row => {
     const id = safeWord(row?.slug)
-    if (!id || seen.has(id)) return []
+    if (!id || seen.has(id) || (omitDuplicates && duplicate.has(id))) return []
     seen.add(id)
     return [{ id, native: nativeIds.has(id), visibility: safeWord(row.visibility),
+      ...(WIRE_EFFORTS.has(row.multi_agent_reasoning_effort) ? { multiAgentReasoningEffort: row.multi_agent_reasoning_effort } : {}),
       registration: MODEL_IDS.includes(id) ? 'known' : registered.has(id) ? 'registered' : 'unconfirmed',
+      ...(Number.isSafeInteger(row.max_context_window) && row.max_context_window > 0 && row.max_context_window <= 100000000 && !duplicate.has(id)
+        ? { maxContextWindow: row.max_context_window } : {}),
       maxTokens: Number.isSafeInteger(row.max_output_tokens) && row.max_output_tokens > 0 && row.max_output_tokens <= 1000000 ? row.max_output_tokens : null,
       toolMode: safeWord(row.tool_mode), responsesLite: typeof row.use_responses_lite === 'boolean' ? row.use_responses_lite : null,
       experimentalToolNames: Array.isArray(row.experimental_supported_tools) ? row.experimental_supported_tools.map(item => safeWord(typeof item === 'string' ? item : item?.name ?? item?.type)).filter(Boolean).slice(0, 50) : [],
@@ -65,7 +69,7 @@ async function boundedJson(response, signal) {
   }
 }
 
-export function createCatalogReporter({ accounts, registry, nativeIds = [], fetch: http = globalThis.fetch, now = Date.now, timeoutMs = 15000 }) {
+export function createCatalogReporter({ accounts, registry, nativeIds = [], fetch: http = globalThis.fetch, now = Date.now, timeoutMs = 15000, omitDuplicates = false }) {
   const active = new Map(), recent = new Map(), controllers = new Set()
   const ids = new Set(nativeIds)
   let stopped = false
@@ -107,7 +111,7 @@ export function createCatalogReporter({ accounts, registry, nativeIds = [], fetc
       if (stopped) fail('CATALOG_STOPPED')
       const identity = catalogIdentity(id, current.accountId)
       if (registry && lease.replayIdentity !== identity) fail('CATALOG_ACCOUNT_CHANGED')
-      const models = summarizeCatalog(payload, ids, registry && (profiles => registry.replace(id, identity, profiles)))
+      const models = summarizeCatalog(payload, ids, registry && (profiles => registry.replace(id, identity, profiles)), omitDuplicates)
       const report = { checkedAt: now(), clientVersion: CLIENT_VERSION, models, error: null, retryAt: null }
       recent.set(id, { report, identity, until: now() + 10000 })
       return report
