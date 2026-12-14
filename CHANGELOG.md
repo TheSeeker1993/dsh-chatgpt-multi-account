@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.11
+
+- Show Ultra and Persistent only in the advanced picker. Allow selecting a standard effort to exit either mode in the compact picker.
+- Fix invalid `maxImageBytes` on DSH 0.3.0-rc.1 by supplying the resolved image budget to the native adapter.
+
 ## 0.5.10
 
 - Let the advanced picker use the available viewport height before scrolling. Keep the compact picker unchanged.

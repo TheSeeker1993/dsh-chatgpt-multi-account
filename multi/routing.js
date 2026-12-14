@@ -95,7 +95,11 @@ export function commonProfiles(nativeProvider, resolveRetryPolicy, registered = 
     maxRequestImageBytes: 20971520,
     maxRequestImages: 50,
     imageOffloadCountQuantum: 10,
+    // PiAiAdapter receives a resolved profile, bypassing DSH's config defaults.
+    requestImageBudgetCount: 20,
+    maxImageBytes: 1048576,
     requestImagePixelBudget: 4194304,
+    // Older DSH adapters read the public field directly.
     requestImageMaxBytes: 1048576,
     retryPolicy: resolveRetryPolicy(undefined),
     modelErrors: new Map(),

@@ -15,7 +15,7 @@ const fixture = () => {
   document.activeElement = document.body
   const context = vm.createContext({ document, window: { __ModuleLoader__: { load(value) { definition = value } } }, EventTarget, Event, AbortController })
   const marker = '    function UnifiedPicker('
-  vm.runInContext(source.replace(marker, '    globalThis.ui = { EffortPanel, availableEfforts, accountEffortLocked, newChatCombo, copy };\n' + marker), context)
+  vm.runInContext(source.replace(marker, '    globalThis.ui = { EffortPanel, visibleEffort, availableEfforts, accountEffortLocked, newChatCombo, copy };\n' + marker), context)
   definition.factory(() => ({
     createContext(value) { return { value } },
     createElement(type, props, ...children) { return { type, props: props ?? {}, children: children.flat(Infinity).filter(Boolean) } },
@@ -34,6 +34,25 @@ const fixture = () => {
   }
   return { ...context.ui, document, render, calls, remount() { pending = null } }
 }
+
+test('simple mode hides advanced efforts, cancels consent and permits explicit exit', () => {
+  const f = fixture()
+  const eligibleLevels = f.availableEfforts(model(astra), catalog(astra, ids))
+  const simpleLevels = eligibleLevels.filter(level => f.visibleEffort(level.id, true))
+  assert.deepEqual(Array.from(simpleLevels, level => level.id), ids.slice(0, 5))
+  f.render().toggle.onChange()
+  for (const id of ['persistent', 'ultra']) {
+    assert.equal(f.visibleEffort(id, false), id)
+    const panel = f.render({ levels: simpleLevels, displayedEffort: f.visibleEffort(id, true) })
+    assert.equal(panel.toggle, undefined)
+    assert.equal(panel.card('ultra'), undefined)
+    assert.equal(panel.warning, undefined)
+    assert.equal(panel.card('medium')['aria-pressed'], false)
+    panel.card('medium').onClick()
+  }
+  assert.deepEqual(f.calls, [['medium', false], ['medium', false]])
+  assert.equal(f.render().warning, undefined)
+})
 
 test('efforts intersect the selected account catalog and model; Astra keeps its pre-existing max', () => {
   const { availableEfforts } = fixture()

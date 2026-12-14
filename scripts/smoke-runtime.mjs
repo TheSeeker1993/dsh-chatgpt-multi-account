@@ -68,6 +68,9 @@ const ctx = {
 }
 await apply(ctx, {})
 await Promise.all(injections)
+const target = adapter.imageRequestTarget('chatgpt-session', 'gpt-6.3-astra', { width: 1280, height: 720, bytes: 2000000, mimeType: 'image/png' })
+assert.ok(Number.isSafeInteger(target.maxImageBytes) && target.maxImageBytes > 0 && target.maxImageBytes <= 1048576,
+  `Invalid native image budget: ${target.maxImageBytes}`)
 assert.deepEqual([...searchProviders.keys()], ['chatgpt-session-search', 'model-aware-search'])
 await assert.rejects(searchProviders.get('model-aware-search').search({ query: 'synthetic' }), { code: 'SEARCH_INITIATOR_REQUIRED' })
 assert.equal(routes.size, 6)

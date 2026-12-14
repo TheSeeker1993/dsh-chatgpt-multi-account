@@ -1808,6 +1808,9 @@ window.__ModuleLoader__.load({
             onClick: () => void changeContext(id) }, h(MiniCardOrb, { seed: index + 7 }), h('span', { className: 'gl-mini-label' }, label))
         }), h('small', null, text(t, 'contextHint')))
     }
+    function visibleEffort(id, simple) {
+      return simple && (id === 'ultra' || id === 'persistent') ? undefined : id
+    }
     function EffortPanel({ t, scope, levels, displayedEffort, fallback, selecting, disabled, changeEffort, contextButtons }) {
       const [pending, setPending] = React.useState(null)
       const returnFocus = React.useRef(null)
@@ -2083,12 +2086,14 @@ window.__ModuleLoader__.load({
       // If an account was removed or signed out, permit exiting a session-only mode
       // before binding another account, never enabling one from its preview catalog.
       const exitOnly = tab === 'gpt' && snapshot && !selectedAccount?.configured && accountEffortLocked(state.current)
-      const displayedEffort = previewIsCurrent || exitOnly ? state.current?.reasoningEffort ?? currentModel?.reasoning?.defaultEffort : undefined
+      // Hide the selection, not the session state. A normal card can explicitly exit either mode.
+      const displayedEffort = previewIsCurrent || exitOnly ? visibleEffort(state.current?.reasoningEffort ?? currentModel?.reasoning?.defaultEffort, simple) : undefined
       const effortScope = currentModel && exitOnly ? 'exit-only' : tab === 'gpt' && previewIsCurrent && selectedId && selectedAccount?.configured && currentModel
         ? JSON.stringify([sessionId, selectedId, currentBase]) : null
       // Stale or missing catalog data must never trap the user in an expensive mode.
-      const levels = exitOnly && currentModel ? availableEfforts(currentModel, emptyCatalog) : !previewIsCurrent ? [] : tab !== 'gpt' ? currentModel?.reasoning?.efforts ?? []
+      const eligibleLevels = exitOnly && currentModel ? availableEfforts(currentModel, emptyCatalog) : !previewIsCurrent ? [] : tab !== 'gpt' ? currentModel?.reasoning?.efforts ?? []
         : effortScope && (currentModelListed || accountEffortLocked(state.current)) ? availableEfforts(currentModel, availableCatalog) : []
+      const levels = eligibleLevels.filter(level => visibleEffort(level.id, simple))
       const contextChoicesForChat = !simple && tab === 'gpt' && currentModel && (canResetContext || (previewIsCurrent && selectedAccount?.configured))
         ? contextChoices(state.current.model, group.models, previewIsCurrent && selectedAccount?.configured ? availableCatalog : emptyCatalog) : []
       const changeContext = async target => {
@@ -2142,7 +2147,8 @@ window.__ModuleLoader__.load({
         if (compact) return stale + remaining + (Number.isFinite(w.resetsAt) ? ' · ↻ ' + span(t, w.resetsAt - now) : ' · ↻ —')
         return remaining + ' · ' + reset + (stale ? ' ' + stale : '')
       }
-      const modelLabel = currentModel ? currentModel.name + (state.current?.reasoningEffort ? ' · ' + state.current.reasoningEffort : '') : text(t, 'pickerChoose')
+      const labelEffort = visibleEffort(state.current?.reasoningEffort, simple) ?? (state.current?.reasoningEffort ? text(t, 'effortCost') : '')
+      const modelLabel = currentModel ? currentModel.name + (labelEffort ? ' · ' + labelEffort : '') : text(t, 'pickerChoose')
       const accountLabel = currentModel && state.current?.provider === 'chatgpt-session' ? selectedAccount?.label?.split('@')[0] : null
       const triggerLabel = accountLabel ? modelLabel + ' · ' + accountLabel : modelLabel
       if (unavailable) return null
@@ -2174,7 +2180,8 @@ window.__ModuleLoader__.load({
             tab === 'other' ? h('input', { className: 'gl-input gl-picker-search', value: query, placeholder: text(t, 'pickerChoose'), 'aria-label': text(t, 'pickerSearch'), onChange: e => setQuery(e.target.value) }) : null,
             busy ? h('p', { className: 'gl-picker-info gl-picker-busy', role: 'status' }, text(t, 'pickerBusy')) : null,
             accountError ? h('p', { className: 'gl-picker-info', role: 'alert' }, accountError) : !snapshot ? h('p', { className: 'gl-picker-info', role: 'status' }, text(t, 'loading')) : !accounts.length ? h('p', { className: 'gl-picker-info' }, text(t, 'pickerEmptyAccounts')) : null,
-            error || state.error ? h('p', { className: 'gl-picker-info', role: 'alert' }, error || state.error) : null,
+            error || state.error ? h('p', { className: 'gl-picker-info', role: 'alert' },
+              simple && error === text(t, 'effortBeforeSwitch') ? text(t, 'simpleEffortBeforeSwitch') : error || state.error) : null,
             tab === 'gpt' && availableCatalog.stale ? h('p', { className: 'gl-picker-info', role: 'status' }, text(t, 'catalogStale')) : null,
             adminModeFailed ? h('p', { className: 'gl-picker-info', role: 'alert' }, text(t, 'adminModeError')) : null,
              tab === 'gpt' && !busy && !selecting && !error && !accountError && accounts.some(account => account.configured) && (!selectedId || state.current?.provider !== 'chatgpt-session')
@@ -3252,6 +3259,17 @@ window.__ModuleLoader__.load({
       const [persistentLabel, effortCost, persistentWarning, ultraWarning, effortEnable, effortBeforeSwitch, catalogStale] = values
       Object.assign(copy[lang], { persistentLabel, effortCost, persistentWarning, ultraWarning, effortEnable, effortBeforeSwitch, catalogStale })
     }
+
+    for (const [lang, simpleEffortBeforeSwitch] of Object.entries({
+      ru: 'Перед сменой аккаунта выберите уровень от low до xhigh.',
+      en: 'Select low through xhigh before switching accounts.',
+      zh: '切换账号前请选择 low 到 xhigh 之间的等级。',
+      ja: 'アカウントを切り替える前に low から xhigh までのレベルを選択してください。',
+      es: 'Elige un nivel entre low y xhigh antes de cambiar de cuenta.',
+      fr: 'Sélectionnez un niveau de low à xhigh avant de changer de compte.',
+      de: 'Wählen Sie vor dem Kontowechsel eine Stufe von low bis xhigh.',
+      pt: 'Escolha um nível entre low e xhigh antes de trocar de conta.',
+    })) copy[lang].simpleEffortBeforeSwitch = simpleEffortBeforeSwitch
 
     for (const [lang, [contextLabel, contextDefault, contextHint, contextBeforeSwitch]] of Object.entries({
       ru: ['Окно контекста', 'База', 'Большой контекст может быстрее расходовать лимит.', 'Перед сменой аккаунта нажмите текущую модель, чтобы вернуть стандартный контекст.'],
