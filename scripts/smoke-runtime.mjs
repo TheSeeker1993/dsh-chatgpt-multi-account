@@ -165,11 +165,11 @@ for (const [mode, effort, suffix = ''] of [['persistent', 'disabled'], ['ultra',
   syntheticMode = undefined
 }
 if (process.env.DSH_MEDIA_SMOKE === '1') {
-  for (const [ext, mode, suffix] of [['wav', 'high', ''], ['mp4', 'persistent', '--ctx-500k'], ['mp4', 'ultra', '']]) {
+  for (const [ext, mode, suffix, split] of [['wav', 'high', ''], ['mp4', 'persistent', '--ctx-500k'], ['mp4', 'ultra', ''], ['wav', 'low', '', true]]) {
     const video = ext === 'mp4'
-    const sample = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=725:duration=1',
+    const sample = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', split ? 'anullsrc=r=8000:cl=mono:d=1207' : 'sine=frequency=725:duration=1',
       ...(video ? ['-f', 'lavfi', '-i', 'color=blue:s=160x96:r=10:d=1', '-movflags', 'frag_keyframe+empty_moov'] : []),
-      '-f', ext, 'pipe:1'], { timeout: 10000, windowsHide: true })
+      '-f', ext, 'pipe:1'], { timeout: 10000, maxBuffer: 21 * 1024 * 1024, windowsHide: true })
     assert.equal(sample.status, 0)
     const bytes = sample.stdout
     // FFmpeg cannot seek on stdout and leaves the two RIFF lengths at UINT32_MAX.
@@ -197,15 +197,37 @@ if (process.env.DSH_MEDIA_SMOKE === '1') {
     const finish = chunks.find(c => c.type === 'finish')
     assert.equal(finish?.reason.kind, 'stop', `${mode}: ${finish?.reason.failure?.message?.slice(0, 180)}`)
     assert.equal(wire.model, 'gpt-6.3-astra')
-    assert.equal(wire.reasoning.effort, { high: 'high', persistent: 'disabled', ultra: 'xhigh' }[mode])
+    assert.equal(wire.reasoning.effort, { low: 'low', high: 'high', persistent: 'disabled', ultra: 'xhigh' }[mode])
     const content = wire.input.find(i => i.role === 'user' && i.content.some(c => c.text === 'Describe')).content
     const audio = content.filter(c => c.type === 'input_audio')
-    assert.equal(audio.length, 1)
-    assert.match(audio[0].audio_url, /^data:audio\/wav;base64,UklGR/)
+    assert.equal(audio.length, split ? 2 : 1)
+    if (split) {
+      assert.match(audio[0].audio_url, /^data:audio\/mp4;base64,/)
+      assert.ok(content.some(p => p.text?.includes('1200.000 s')))
+    }
+    assert.match(audio.at(-1).audio_url, /^data:audio\/wav;base64,UklGR/)
     assert.ok(content.some(c => c.type === 'input_image' && c.image_url.startsWith('data:image/jpeg;base64,')) === video)
     assert.ok(!JSON.stringify(wire).includes('dsh-media:'))
     assert.ok(!JSON.stringify(chunks).includes('base64,'))
     assert.equal(user.content[1].type, 'file')
+    // Same attachment and session after a model switch. The standard DSH handle
+    // must survive intact and no cached sound or sampled frames may follow it.
+    if (mode === 'high' || mode === 'ultra') {
+      let reads = 0
+      ctx.get = name => name === 'attachments' ? { async *readFileStream() { reads++; throw Error('unexpected read') } } : undefined
+      for (const other of ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna']) {
+        wire = undefined
+        session.requestHeader = () => ({ config: { provider, model: other } })
+        const switched = markAgentLoopRequest(Object.freeze({ ...options, model: other, reasoningEffort: 'high' }))
+        const result = await Array.fromAsync(listeners.get('llm/stream')(switched, () => adapter.stream({ ...switched, messages: projected })))
+        assert.equal(result.find(c => c.type === 'finish')?.reason.kind, 'stop')
+        assert.equal(wire.model, other)
+        const parts = wire.input.filter(i => i.role === 'user').flatMap(i => i.content)
+        assert.ok(parts.some(p => p.text === ctx.llm.fileRequestText(ref)))
+        assert.ok(parts.every(p => p.type === 'input_text'))
+        assert.equal(reads, 0)
+      }
+    }
     syntheticMode = undefined
   }
   console.log('Media smoke passed: real DSH file projection, FFmpeg and Codex codec; no network.')

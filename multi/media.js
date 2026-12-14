@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { MAX_MEDIA_BYTES, convertMedia } from './media-convert.js'
+import { MAX_AUDIO_BYTES, MAX_VIDEO_BYTES, MAX_SECONDS, MAX_FRAMES, convertMedia } from './media-convert.js'
 
 const ASTRA = 'gpt-6.3-astra'
 const CODEX = 'openai-codex'
@@ -22,23 +22,19 @@ function mediaKind(block) {
   if (video.test(block.attachment.name)) return 'video'
 }
 
-async function readAttachment(store, ref, signal) {
-  if (!Number.isSafeInteger(ref.bytes) || ref.bytes < 1) invalid()
-  if (ref.bytes > MAX_MEDIA_BYTES) fail('MEDIA_TOO_LARGE', 'Размер медиафайла превышает 32 МиБ.')
-  const bytes = Buffer.alloc(ref.bytes)
+async function* readAttachment(store, ref, signal) {
   let offset = 0
   try {
     // DSH verifies the digest at EOF. Never stop as soon as the declared size is reached.
     for await (const chunk of store.readFileStream(ref, signal)) {
       signal.throwIfAborted()
-      if (!(chunk instanceof Uint8Array) || offset + chunk.length > bytes.length) invalid()
-      bytes.set(chunk, offset)
+      if (!(chunk instanceof Uint8Array) || offset + chunk.length > ref.bytes) invalid()
       offset += chunk.length
+      yield chunk
     }
   } catch { signal.throwIfAborted(); invalid() }
-  if (offset !== bytes.length) invalid()
+  if (offset !== ref.bytes) invalid()
   signal.throwIfAborted()
-  return bytes
 }
 
 // Capture the original typed block *before* DSH projects every file to ordinary text.
@@ -91,11 +87,15 @@ export function installMedia(ctx, isAgentLoopRequest, baseModel, convert = conve
     if (event.data.source.kind !== 'user' || event.data.source.rpcId !== user.source.rpcId || event.data.source.principal !== undefined ||
       committed?.type !== 'file' || committed.attachment.attachmentId !== ref.attachmentId || committed.attachment.bytes !== ref.bytes ||
       committed.attachment.name !== ref.name || handle?.type !== 'text' || handle.text !== ctx.llm.fileRequestText(ref)) invalid()
+    const kind = mediaKind(block)
+    if (!Number.isSafeInteger(ref.bytes) || ref.bytes < 1) invalid()
+    const maxBytes = kind === 'video' ? MAX_VIDEO_BYTES : MAX_AUDIO_BYTES
+    if (ref.bytes > maxBytes) fail('MEDIA_TOO_LARGE', `Размер файла превышает ${maxBytes / 1048576} МиБ.`)
     if (active >= 2) fail('MEDIA_BUSY', 'Уже обрабатываются две записи. Повторите отправку позже.')
     active++
     try {
-      const bytes = await readAttachment(ctx.get('attachments'), ref, signal)
-      const media = await convert(bytes, mediaKind(block), signal)
+      const source = readAttachment(ctx.get('attachments'), ref, signal)
+      const media = await convert(source, kind, signal)
       signal.throwIfAborted()
       const current = ctx.agents.turnBoundaryOf(session).lastStepBoundary
       if (current?.kind !== 'start' || current.seq !== step.seq || ctx.sessions.get(session.id) !== session) invalid()
@@ -110,17 +110,29 @@ export function installMedia(ctx, isAgentLoopRequest, baseModel, convert = conve
 }
 
 function withMedia(body, { marker, media }) {
-  const { audio: wav, frames, duration } = media
-  if (!Number.isFinite(duration) || duration <= 0 || duration > 120 || frames.length > 6 || (!frames.length && !wav)) limit()
+  const { audio: sound, frames, duration, continuation } = media
+  if (!Number.isFinite(duration) || duration <= 0 || frames.length > MAX_FRAMES || (!frames.length && !sound)) limit()
+  if (continuation) {
+    if (frames.length || !Number.isFinite(continuation.start) || continuation.start <= 0 || continuation.start > MAX_SECONDS ||
+      duration <= continuation.start || duration - continuation.start > MAX_SECONDS) limit()
+  } else if (duration > MAX_SECONDS) limit()
   const text = value => ({ type: 'input_text', text: value })
   const parts = [text(frames.length
-    ? `Video: ${duration.toFixed(3)} s. ${frames.length} sampled frames only, not continuous video. ${wav ? 'Audio starts at 0 s.' : 'No audio track.'}`
+    ? `Video: ${duration.toFixed(3)} s. ${frames.length} sampled frames only, not continuous video. ${sound ? 'Audio starts at 0 s.' : 'No audio track.'}`
     : `Audio: ${duration.toFixed(3)} s.`)]
-  if (wav) parts.push({ type: 'input_audio', audio_url: 'data:audio/wav;base64,' + wav.toString('base64') })
+  function appendClip({ audio, audioMime = 'audio/wav' }) {
+    if (!['audio/wav', 'audio/mp4'].includes(audioMime) || !audio?.length) invalid()
+    parts.push({ type: 'input_audio', audio_url: `data:${audioMime};base64,` + audio.toString('base64') })
+  }
+  if (sound) appendClip(media)
+  if (continuation) {
+    parts.push(text(`Same audio continued from ${continuation.start.toFixed(3)} s.`))
+    appendClip(continuation)
+  }
   for (const { seconds, jpeg } of frames) {
     parts.push(text(`Frame at ${seconds.toFixed(3)} s`), { type: 'input_image', detail: 'low', image_url: 'data:image/jpeg;base64,' + jpeg.toString('base64') })
   }
-  let found = 0, count = 0, encoded = 0
+  let found = 0, count = 0, imageBytes = 0, audioBytes = 0
   const input = body.input.map(item => {
     // Tool-result images also occupy the route's per-request budget.
     const blocks = item.type === 'function_call_output' ? item.output : item.content
@@ -131,13 +143,13 @@ function withMedia(body, { marker, media }) {
       return parts
     }) : blocks
     for (const part of content) {
-      if (part.type === 'input_image') { count++; encoded += part.image_url?.length ?? 0 }
-      if (part.type === 'input_audio') encoded += part.audio_url?.length ?? 0
+      if (part.type === 'input_image') { count++; imageBytes += part.image_url?.length ?? 0 }
+      if (part.type === 'input_audio') audioBytes += part.audio_url?.length ?? 0
     }
     return content === blocks ? item : { ...item, content }
   })
   if (found !== 1 || body.model !== ASTRA) invalid()
-  if (count > 50 || encoded > 20 * 1024 * 1024) limit()
+  if (count > 50 || imageBytes > 20 * 1024 * 1024 || audioBytes > 50 * 1024 * 1024) limit()
   return { ...body, input }
 }
 

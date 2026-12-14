@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { installMedia, mediaProfiles } from '../multi/media.js'
-import { createRoutingAdapter, SESSION_PROVIDER } from '../multi/routing.js'
+import { createRoutingAdapter, MODEL_IDS, SESSION_PROVIDER } from '../multi/routing.js'
 
 const astra = 'gpt-6.3-astra'
 const ref = { name: 'clip.MP4', bytes: 3, attachmentId: 'sha256:' + '0'.repeat(64) }
@@ -30,7 +30,8 @@ function fixture({ convert, read, content = [file], mode = 'high', model = astra
       else { yield Buffer.from('a'); yield Buffer.from('bc') }
     } } },
   }
-  const prepareMedia = installMedia(ctx, o => o === options, id => id.split('--ctx-')[0], async (bytes, kind, signal) => {
+  const prepareMedia = installMedia(ctx, o => o === options, id => id.split('--ctx-')[0], async (source, kind, signal) => {
+    const bytes = Buffer.concat(await Array.fromAsync(source))
     assert.equal(bytes.toString(), 'abc'); assert.equal(kind, 'video'); log.push('convert')
     return convert ? convert(signal) : sample
   })
@@ -85,14 +86,30 @@ test('no attachment reads for plain text, old turns, helper calls, subagents, ot
   assert.ok(!f.log.includes('read'))
 })
 
+test('all other model families retain file handles even for oversized media with no converter', async () => {
+  for (const id of [...MODEL_IDS, 'gpt-6.3-astra-preview']) {
+    if (id === astra) continue
+    for (const model of [id, ...(['gpt-6.2-astra', 'gpt-6-luna'].includes(id) ? [id + '--ctx-500k'] : [])]) {
+      const f = fixture({ model, content: [{ ...file, attachment: { ...ref, bytes: 1024 ** 3 } }],
+        convert: () => assert.fail('must not launch FFmpeg') })
+      await f.run()
+      assert.deepEqual(f.log, ['lease', 'send', 'release'])
+      assert.deepEqual(f.captured[0].request.messages[0].content, [handle])
+      assert.equal(f.captured[0].variant?.attachment, undefined)
+    }
+  }
+})
+
 test('refuse excess, corrupt and substituted files before dispatch; release account even on EOF failure', async () => {
   const many = fixture({ content: [file, file] })
   await assert.rejects(many.run(), { code: 'MEDIA_COUNT' })
-  const large = fixture({ content: [{ ...file, attachment: { ...ref, bytes: 33554433 } }] })
+  const large = fixture({ content: [{ ...file, attachment: { ...ref, bytes: 512 * 1048576 + 1 } }] })
   await assert.rejects(large.run(), { code: 'MEDIA_TOO_LARGE' })
+  const largeAudio = fixture({ content: [{ ...file, attachment: { ...ref, name: 'voice.wav', bytes: 100 * 1048576 + 1 } }] })
+  await assert.rejects(largeAudio.run(), { code: 'MEDIA_TOO_LARGE' })
   const forged = fixture(); forged.event.data.content[0].attachment.attachmentId = 'other'
   await assert.rejects(forged.run(), { code: 'MEDIA_UNAVAILABLE' })
-  for (const f of [many, large, forged]) assert.deepEqual(f.log, ['lease', 'release'])
+  for (const f of [many, large, largeAudio, forged]) assert.deepEqual(f.log, ['lease', 'release'])
   for (const read of [async function* () { yield Buffer.from('abc'); throw Error('private') },
     async function* () { yield Buffer.from('ab') }, async function* () { yield Buffer.from('abcd') }]) {
     const f = fixture({ read })
@@ -130,4 +147,19 @@ test('Codex media hook preserves other user messages, input order and upstream h
   await assert.rejects(request(sample, []), { code: 'MEDIA_UNAVAILABLE' })
   await assert.rejects(request(sample, [...original, text(marker)]), { code: 'MEDIA_UNAVAILABLE' })
   await assert.rejects(request(sample, original, [{ type: 'function_call_output', output: Array(50).fill({ type: 'input_image' }) }]), { code: 'MEDIA_LIMIT' })
+  const previous = (type, key, size) => [{ role: 'user', content: [{ type, [key]: 'a'.repeat(size) }] }]
+  const long = { ...sample, duration: 1200, audioMime: 'audio/mp4', frames: Array(20).fill(frame) }
+  const mixed = await request(long, original, previous('input_image', 'image_url', 20 * 1048576 - 20 * 35))
+  assert.match(mixed.input[1].content[2].audio_url, /^data:audio\/mp4;base64,/)
+  assert.equal(mixed.input[1].content.filter(p => p.type === 'input_image').length, 20)
+  const split = { ...long, frames: [], duration: 1207, continuation: { start: 1200, audio: sample.audio, audioMime: 'audio/wav' } }
+  const blocks = (await request(split, original)).input[0].content
+  assert.deepEqual(blocks.slice(2, 5).map(p => p.type), ['input_audio', 'input_text', 'input_audio'])
+  assert.match(blocks[3].text, /1200\.000 s/)
+  assert.match(blocks[4].audio_url, /^data:audio\/wav;base64,/)
+  await assert.rejects(request({ ...split, duration: 2401 }, original), { code: 'MEDIA_LIMIT' })
+  await assert.rejects(request({ ...split, frames: [frame] }, original), { code: 'MEDIA_LIMIT' })
+  await assert.rejects(request(long, original, previous('input_audio', 'audio_url', 50 * 1048576)), { code: 'MEDIA_LIMIT' })
+  await assert.rejects(request(long, original, previous('input_image', 'image_url', 20 * 1048576)), { code: 'MEDIA_LIMIT' })
+  await assert.rejects(request({ ...long, frames: Array(21).fill(frame) }, original), { code: 'MEDIA_LIMIT' })
 })

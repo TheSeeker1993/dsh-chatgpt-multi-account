@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.13
+
+- Stream media to temporary storage. Accept audio up to 100 MiB / 40 minutes and video up to 512 MiB / 20 minutes in GPT-6.3 Astra. These are local limits, not guaranteed server quotas.
+- Encode long audio as AAC, split recordings over 20 minutes into two timestamped blocks in one request, and budget audio separately from images. Sample up to 20 frames including the beginning and end of longer videos.
+- Preserve the standard DSH file reference on other models, including older Astra versions. Verified 20-minute audio, video with sound, and two audio blocks totalling 20:07 on a live account; the 40-minute boundary was tested locally.
+
 ## 0.5.12
 
 - Send audio from new owner-uploaded MP3, WAV, OGG and M4A attachments to GPT-6.3 Astra as native audio. No transcription service or separate API key is required.
