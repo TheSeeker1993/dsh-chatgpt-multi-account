@@ -1,6 +1,6 @@
 {
   "name": "dsh-chatgpt-multi-account",
-  "version": "0.5.15",
+  "version": "0.5.16",
   "description": "Multiple ChatGPT accounts for DeepSeek Harness: isolated session routing, quotas and model-aware ChatGPT / DeepSeek web search.",
   "author": "qixxby",
   "license": "MIT",
@@ -15,7 +15,7 @@
   "type": "module",
   "engines": {
     "node": "^22.19.0 || >=24",
-    "dsh": ">=0.2.2-rc.3 <0.2.3 || 0.3.0-rc.1"
+    "dsh": ">=0.2.2-rc.3 <0.2.3 || >=0.3.0-rc.1 <=0.3.4"
   },
   "exports": {
     ".": "./index.js",

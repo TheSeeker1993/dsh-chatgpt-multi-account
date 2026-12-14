@@ -11,7 +11,7 @@ export function isFreshOrdinaryChat(agent, source) {
 }
 
 export async function applyChatDefaults(defaults, accounts, agent, signal) {
-  const next = await defaults.snapshot()
+  const next = await defaults.snapshot({ forNewChat: true })
   if (!next.enabled) return
   if (next.model?.includes('--ctx-')) fail('INVALID_MODEL')
   await accounts.exclusive(async () => {

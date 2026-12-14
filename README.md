@@ -2,9 +2,9 @@
 
 Несколько аккаунтов ChatGPT с независимым выбором для каждой сессии DSH, компактным выбором модели и отображением оставшихся лимитов подписки. · [简体中文简介](#中文简介)
 
-**Версия 0.5.15 · community-плагин.** Установка и обновления этой копии: [GitHub](https://github.com/TheSeeker1993/dsh-chatgpt-multi-account). Исходный проект: [GitFlic](https://gitflic.ru/project/421-mircli-ru/dsh-chatgpt-multi-account). Для доработки начните с [AGENTS.md](AGENTS.md) и [карты проекта](docs/PROJECT.md).
+**Версия 0.5.16 · community-плагин.** Установка и обновления этой копии: [GitHub](https://github.com/TheSeeker1993/dsh-chatgpt-multi-account). Исходный проект: [GitFlic](https://gitflic.ru/project/421-mircli-ru/dsh-chatgpt-multi-account). Для доработки начните с [AGENTS.md](AGENTS.md) и [карты проекта](docs/PROJECT.md).
 
-Поддерживаемые версии DSH: **0.2.2-rc.3–0.2.2** и **0.3.0-rc.1**. Новый релиз-кандидат проверяется синтетически на установленном DSH; это не подтверждение живого платного поиска или визуальной проверки. Это не официальный продукт OpenAI или DeepSeek.
+Манифест допускает DSH **0.2.2-rc.3–0.2.2** и **0.3.0-rc.1–0.3.4** включительно. Допуск будущих версий не означает, что они уже проверены. Это не официальный продукт OpenAI или DeepSeek.
 
 ![Меню ChatGPT Link: аккаунты и их лимиты, ручные сбросы, уровни рассуждений и модели](assets/model-picker.png)
 
@@ -121,7 +121,7 @@ git clone https://github.com/TheSeeker1993/dsh-chatgpt-multi-account.git
 
 ### Настройки для новых чатов
 
-Чекбокс **«Для новых чатов»** справа от вкладок виджета сохраняет просматриваемый аккаунт, текущую выбранную модель ChatGPT и выбранный уровень рассуждений. Для сохранения другой модели сначала примените её в текущем чате, затем снова откройте виджет и отметьте чекбокс. Если комбинация совпадает с сохранённой, чекбокс уже отмечен. Его снятие отключает автоматическую настройку будущих чатов.
+Переключатель **«По умолчанию для новых чатов»** сохраняет текущий аккаунт, модель ChatGPT и уровень рассуждений. Для сохранения другой модели сначала примените её в текущем чате, затем снова откройте виджет и включите переключатель. Если его выключить, новые чаты будут использовать первый подключённый аккаунт по времени добавления, **GPT‑6.2 Sol** и уровень **Средний**. Сама сохранённая комбинация останется выключенной.
 
 Если сохранённой настройки ещё нет, после подключения первого доступного аккаунта плагин выбирает **этот аккаунт + GPT‑6.2 Sol + Средний**. Сохранённый выбор переживает перезапуск и используется только при создании новых обычных чатов. Старые/восстановленные чаты, forks и уже созданные субагенты не переключаются. Субагенты новых чатов по-прежнему наследуют их аккаунт. Это метаданные в отдельном домене `chatgpt_defaults`, без копирования credentials и без изменения глобальной модели DSH.
 
@@ -191,7 +191,7 @@ npm pack --dry-run
 
 ## English quick start
 
-Install `https://github.com/TheSeeker1993/dsh-chatgpt-multi-account` via DSH Market or Plugin Manager, without a branch, tag, or commit suffix. In DSH Market, use **Installed → Update** when a newer version is offered. For development, you can clone the repository and add its absolute local directory through Plugin Manager instead. Disable other ChatGPT Link implementations first. Add and explicitly sign into accounts under Settings → ChatGPT Link. In a session, select a ChatGPT account to save its binding immediately. Click a model to change it, or choose a supported reasoning level to apply it to the active model. If the current GPT model is not confirmed for the selected account, explicitly choose an available model before rebinding. The `chatgpt-session` provider is account-isolated; legacy `openai-codex` is not. Quotas are subscription limits, not token counts. Target engines: DSH >=0.2.2-rc.3 <0.2.3 or 0.3.0-rc.1. Synthetic native smoke does not certify live search or visual behavior.
+Install `https://github.com/TheSeeker1993/dsh-chatgpt-multi-account` via DSH Market or Plugin Manager, without a branch, tag, or commit suffix. In DSH Market, use **Installed → Update** when a newer version is offered. For development, you can clone the repository and add its absolute local directory through Plugin Manager instead. Disable other ChatGPT Link implementations first. Add and explicitly sign into accounts under Settings → ChatGPT Link. In a session, select a ChatGPT account to save its binding immediately. Click a model to change it, or choose a supported reasoning level to apply it to the active model. If the current GPT model is not confirmed for the selected account, explicitly choose an available model before rebinding. The `chatgpt-session` provider is account-isolated; legacy `openai-codex` is not. Quotas are subscription limits, not token counts. Target engines: DSH >=0.2.2-rc.3 <0.2.3 or >=0.3.0-rc.1 <=0.3.4. Synthetic native smoke does not certify live search or visual behavior.
 
 For model-aware search, explicitly select **Settings → Web Search → Auto: ChatGPT / DeepSeek** (`model-aware-search`); loading this plugin never changes settings. Standalone `chatgpt-session-search` is also available. GPT search uses fixed `gpt-6.1-sol` / low reasoning with native OAuth and no chat history; it consumes ChatGPT allowance (exact cost unmeasured), not a free/unlimited service. `chatgpt-session` uses the bound account; legacy `openai-codex` always uses `legacy`. Other routes use native DeepSeek with existing billing/settings, without cross-fallback. Fetch is unchanged. Select native DeepSeek to turn Auto off. Host rc.3 APIs were inspected; no live paid-search or visual verification of this integration was performed.
 

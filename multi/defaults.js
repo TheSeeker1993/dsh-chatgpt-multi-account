@@ -26,16 +26,20 @@ export class ChatDefaults {
       available: await this.configured(value.accountId),
     }
   }
-  snapshot() {
+  snapshot({ forNewChat = false } = {}) {
     return this.accounts.exclusive(async () => {
       let record = this.table.get('default')
-      if (record === undefined) {
+      // Clearing the override restores the initial choice for new chats only.
+      // Never replace an enabled but unavailable account with a different one.
+      if (record === undefined || (forNewChat && (!record.enabled || record.accountId === null))) {
+        const initialize = record === undefined
+        record = undefined
         // Stable sort preserves insertion order when timestamps tie.
         const entries = [...this.accounts.accounts.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt)
         for (const [accountId] of entries) {
           if (!await this.configured(accountId)) continue
           record = { enabled: true, accountId, model: MODEL, reasoningEffort: REASONING }
-          await this.table.put('default', record)
+          if (initialize) await this.table.put('default', record)
           break
         }
       }

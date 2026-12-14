@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.16
+
+- New ordinary chats honor saved account, model and reasoning settings. With no override or after clearing it, start with the first connected account, GPT-6.2 Sol and medium reasoning. Existing bindings and unavailable explicit defaults are never switched to another account.
+- Allow DSH 0.3.0-rc.1 through 0.3.4 inclusive alongside the previous 0.2.2 range. Synthetic runtime checks passed on 0.3.0-rc.1 and rc.2; later versions are not yet verified.
+
 ## 0.5.15
 
 - Move the Astra attachment action from the model picker to the standard composer **+ → Commands** menu. Select `/astra-media` for an actual upload. The built-in File action and other models are unchanged.

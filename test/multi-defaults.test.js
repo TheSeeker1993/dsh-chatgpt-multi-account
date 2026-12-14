@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Accounts } from '../multi/accounts.js'
 import { ChatDefaults } from '../multi/defaults.js'
+import { applyChatDefaults } from '../multi/defaults-host.js'
 import { MODEL_IDS } from '../multi/routing.js'
 
 function fixture() {
@@ -43,6 +44,30 @@ test('defaults wait for configured accounts without persisting an empty marker',
   assert.equal(f.writes(), 1)
   assert.deepEqual(await f.reopen().snapshot(), initial('first'))
   assert.deepEqual([...f.maps.sessions], [])
+})
+
+test('new chats use saved settings or first configured Sol medium without reviving a cleared override', async () => {
+  const f = fixture(), selected = []
+  const open = id => applyChatDefaults(f.reopen(), f.accounts, { session: { id }, model: { select: value => selected.push(value) } })
+  await f.defaults.disable()
+  await open('empty')
+  assert.equal(f.maps.sessions.size, 0)
+  f.add('offline', 0, false); f.add('second', 2); f.add('first', 1)
+  const custom = { accountId: 'second', model: 'gpt-6.3-astra', reasoningEffort: 'high' }
+  await f.defaults.save(custom)
+  await open('custom')
+  assert.deepEqual(f.maps.sessions.get('custom'), { accountId: 'second' })
+  f.configured.delete(f.accounts.key('second'))
+  await assert.rejects(open('unavailable'), { code: 'DEFAULT_ACCOUNT_UNAVAILABLE' })
+  const cleared = await f.defaults.disable()
+  await open('fresh')
+  await open('custom')
+  assert.deepEqual(await f.defaults.snapshot(), cleared)
+  assert.deepEqual([...f.maps.sessions], [['custom', { accountId: 'second' }], ['fresh', { accountId: 'first' }]])
+  assert.deepEqual(selected, [
+    { provider: 'chatgpt-session', model: custom.model, reasoningEffort: 'high' },
+    { provider: 'chatgpt-session', model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+  ])
 })
 
 test('defaults persist explicit selections and accept all supported models and reasoning levels while busy', async () => {
