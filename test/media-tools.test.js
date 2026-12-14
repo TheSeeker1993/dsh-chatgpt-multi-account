@@ -39,7 +39,8 @@ test('media tools: stable declarations only for live session Astra agents and kn
     for (const tool of tools) {
       assert.equal(registry.get(tool.name, agent), tool)
       assert.equal(tool.host, 'independent')
-      assert.deepEqual(tool.parameters, { type: 'object', properties: {}, additionalProperties: false })
+      assert.equal(tool.parameters.additionalProperties, false)
+      assert.deepEqual(Object.keys(tool.parameters.properties), tool.name === 'listen_audio' ? ['part'] : [])
     }
   }
   for (const model of ['gpt-6.2-astra', 'gpt-6.2-sol', ASTRA + '--ctx-272k', ASTRA + '-test']) {
@@ -77,6 +78,14 @@ test('media tools: authorization has only scope, kind, stable call id, model and
     f.turn.openTurnStartSeq = 20
     assert.equal(f.registry.get(name, f.agent), tool)
   }
+})
+
+test('only listen_audio may request a specific audio part', async () => {
+  const f = fixture()
+  await f.run('listen_audio', { part: 2 })
+  assert.equal(f.calls[0].part, 2)
+  for (const part of [0, 3, '2', null, 1.5]) await assert.rejects(fixture().run('listen_audio', { part }), DENIED)
+  await assert.rejects(fixture().run('view_video', { part: 2 }), DENIED)
 })
 
 test('media tools: no argument can select a file, path, call, session, or account', async () => {

@@ -22,7 +22,7 @@ function fixture() {
   } }
   const replay = createMediaReplay(ctx, accounts)
   const model = 'gpt-6.3-astra'
-  const remember = () => replay.remember(session, 'audio', upload, ref, 'first')
+  const remember = separate => replay.remember(session, 'audio', upload, ref, 'first', separate)
   const authorize = (patch = {}) => replay.authorize({ sessionId: 's', kind: 'audio', callId: 'listen',
     model, signal: new AbortController().signal, ...patch })
   const take = (patch = {}) => { step.seq = 13; return replay.take(session, { messages: [tool], model, ...patch }, step, turn) }
@@ -49,6 +49,16 @@ test('only an acknowledged upload in this live session can be replayed by the sa
   assert.equal(f.take(), undefined)
   f.ctx.sessions.get = () => ({ ...f.session })
   assert.equal(await f.authorize(), false)
+})
+
+test('only a previously accepted split upload can authorize part 2', async () => {
+  const f = fixture(); f.remember()
+  assert.equal(await f.authorize({ part: 2 }), false)
+  f.remember(true)
+  assert.equal(await f.authorize({ part: 3 }), false)
+  assert.equal(await f.authorize({ part: 2 }), true)
+  assert.equal(f.take().part, 2)
+  assert.equal(f.take(), undefined)
 })
 
 test('replay fails closed on a changed route, tool result, message identity, or intervening prompt', async () => {

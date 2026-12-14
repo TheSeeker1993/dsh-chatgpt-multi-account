@@ -9,15 +9,16 @@ const file = new File(['synthetic'], 'recording.OGG', { type: 'audio/ogg' })
 
 function fixture() {
   const calls = [], errors = [], picker = { current: null }
+  let release
   const marker = '    function UnifiedPicker('
   const context = vm.createContext({ EventTarget, window: { __ModuleLoader__: {
     load(entry) { entry.factory(() => ({
       createElement: (type, props, ...children) => ({ type, props, children }),
       createContext: () => ({}), useState: () => [null, key => errors.push(key)],
-      useRef: () => picker, useId: () => 'notice',
+      useRef: () => picker, useEffect() {}, useLayoutEffect(fn) { release?.(); release = fn() },
     })) },
   } } })
-  vm.runInContext(source.replace(marker, '    globalThis.ui = { isAstraRoute, addMediaDraft, mediaDraftService, AstraMedia, copy };\n' + marker), context)
+  vm.runInContext(source.replace(marker, '    globalThis.ui = { isAstraRoute, addMediaDraft, mediaDraftService, mediaCommand, AstraMedia, copy };\n' + marker), context)
   const service = {
     resolveDraftAttachments: () => [],
     createDrafts(id, files, ordinary) {
@@ -29,15 +30,16 @@ function fixture() {
     submit() { assert.fail('upload must never send a prompt') }, setDraft() { assert.fail('must preserve text') } }
   const input = { attachmentIds: [], phase: 'plain' }
   const session = { openState: 'open', subagent: null, removed: false }
+  const media = context.ui.mediaCommand(key => context.ui.copy.ru[key])
   const props = {
     t: name => name, sessionId: 'session', model: astra.model, inputActions,
     directory: { store: { getSnapshot: () => ({ current: astra }) } },
     useAccess: endpoint => ['session/prompt', 'fileUploads/upload'].includes(endpoint),
     useInput: selector => selector(input), useSession: selector => selector(session),
-    getDraftService: () => service, close: () => calls.push(['close']),
+    getDraftService: () => service, media,
   }
   const render = overrides => context.ui.AstraMedia({ ...props, ...overrides })
-  return { ...context.ui, calls, errors, service, inputActions, render, input, session, picker }
+  return { ...context.ui, calls, errors, service, inputActions, render, input, session, picker, media, unmount: () => release?.() }
 }
 
 test('media action is restricted to the active Astra route, not a catalog preview or another provider', () => {
@@ -47,7 +49,9 @@ test('media action is restricted to the active Astra route, not a catalog previe
     assert.ok(!isAstraRoute({ ...astra, model }))
   }
   assert.ok(!isAstraRoute({ ...astra, provider: 'openai-codex' }))
-  assert.match(source, /open && tab === 'gpt' && previewIsCurrent && selectedAccount\?\.configured && isAstraRoute\(state\.current\)/)
+  assert.match(source, /selectedAccount\?\.configured && isAstraRoute\(state\.current\) && media/)
+  assert.match(source, /child\.commandUi\.register\(media\.command\)/)
+  assert.doesNotMatch(source, /data-gl-astra-media': 'pick'/)
 })
 
 test('no attachment control without the optional registry, access or an open normal session', () => {
@@ -64,23 +68,51 @@ test('no attachment control without the optional registry, access or an open nor
 })
 
 test('explicit File reaches DSH by draft ID, preserves text and can be picked again after removal', () => {
-  const { calls, render, picker, copy } = fixture()
-  const [field, button, hint] = render().children
-  assert.equal(button.props['aria-describedby'], hint.props.id)
+  const { calls, render, picker, copy, media: { command }, unmount } = fixture()
+  const [field] = render().children
+  const session = { sessionId: 'session' }
+  assert.equal(command.name, 'astra-media')
+  assert.equal(command.ui.kind, 'action')
+  assert.match(command.label(), /аудио.*Astra/)
+  assert.match(command.description(), /OpenAI/)
   for (const locale of Object.values(copy)) assert.match(locale.mediaHint, /OpenAI/)
   assert.equal(field.props.type, 'file')
   assert.equal(field.props.accept, '.mp3,.wav,.ogg,.m4a,.mp4,.mov,.webm,.mkv')
-  assert.equal(button.props.type, 'button')
   const node = picker.current = { files: [], click: () => calls.push(['pick']) }
+  assert.equal(command.available(session), true)
+  assert.equal(command.available({ sessionId: 'other' }), false)
+  command.ui.run({ sessionId: 'other' })
   field.props.onChange({ currentTarget: node })
   assert.deepEqual(calls, [])
   for (let i = 0; i < 2; i++) {
-    button.props.onClick()
+    command.ui.run(session)
     node.files = [file]; node.value = 'opaque'
     field.props.onChange({ currentTarget: node })
     assert.equal(node.value, '')
-    assert.deepEqual(calls.splice(0), [['pick'], ['create', 'session', file, true], ['add', 'media'], ['close']])
+    assert.deepEqual(calls.splice(0), [['pick'], ['create', 'session', file, true], ['add', 'media']])
   }
+  unmount()
+  assert.equal(command.available(session), false)
+  command.ui.run(session)
+  assert.deepEqual(calls, [])
+})
+
+test('plus menu uses the active session and rechecks the route when invoked', () => {
+  const { render, picker, media, calls } = fixture()
+  let current = astra
+  const session = { sessionId: 'session' }
+  picker.current = { click: () => calls.push('click') }
+  render({ directory: { store: { getSnapshot: () => ({ current }) } } })
+  assert.ok(media.command.available(session))
+  current = { ...astra, model: 'gpt-6.2-sol' }
+  assert.equal(media.command.available(session), false)
+  media.command.ui.run(session)
+  assert.deepEqual(calls, [])
+  const dispose = media.bind('another', { ready: () => true, open: () => calls.push('other') })
+  media.command.ui.run({ sessionId: 'another' })
+  assert.deepEqual(calls, ['other'])
+  dispose()
+  assert.equal(media.command.available({ sessionId: 'another' }), false)
 })
 
 test('locked input, stale file dialog, switched model and duplicate media do not start an upload', () => {
@@ -88,7 +120,7 @@ test('locked input, stale file dialog, switched model and duplicate media do not
   const node = picker.current = { files: [file] }
   for (const phase of ['claimed', 'sending', 'adjudicating', 'submitting']) {
     input.phase = phase
-    assert.equal(render().children[1].props.disabled, true)
+    assert.equal(render().children[0].props.disabled, true)
   }
   input.phase = 'plain'
   render({ disabled: true }).children[0].props.onChange({ currentTarget: node })

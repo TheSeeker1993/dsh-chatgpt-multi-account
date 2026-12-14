@@ -6,17 +6,18 @@ export function createMediaReplay(ctx, accounts) {
   const boundary = session => ctx.agents.turnBoundaryOf(session)
   const visible = (session, seq) => session.isOwnSeq(seq) && session.surface.nodes.includes(seq)
 
-  function remember(session, kind, event, ref, identity) {
+  function remember(session, kind, event, ref, identity, separate = false) {
     if (!identity || !visible(session, event.seq)) return
     const saved = uploads.get(session) ?? new Map()
-    saved.set(kind, { seq: event.seq, messageId: event.data.id, attachmentId: ref.attachmentId, identity })
+    saved.set(kind, { seq: event.seq, messageId: event.data.id, attachmentId: ref.attachmentId, identity, separate })
     uploads.set(session, saved)
   }
 
-  async function authorize({ sessionId, kind, callId, signal, model }) {
+  async function authorize({ sessionId, kind, callId, signal, model, part }) {
     const session = ctx.sessions.get(sessionId)
     const upload = uploads.get(session)?.get(kind)
     if (!upload || !callId || signal.aborted || !visible(session, upload.seq)) return false
+    if (part !== undefined && (kind !== 'audio' || ![1, 2].includes(part) || (part === 2 && !upload.separate))) return false
     const { lastStepBoundary: step, openTurnStartSeq: turn } = boundary(session)
     if (step?.kind !== 'start' || turn == null || grants.get(session)?.turn === turn) return false
     const lease = await accounts.acquireSession(sessionId)
@@ -25,7 +26,7 @@ export function createMediaReplay(ctx, accounts) {
       if (signal.aborted || lease.replayIdentity !== upload.identity || ctx.sessions.get(sessionId) !== session ||
         current.openTurnStartSeq !== turn || current.lastStepBoundary?.kind !== 'start' || current.lastStepBoundary.seq !== step.seq ||
         grants.get(session)?.turn === turn) return false
-      grants.set(session, { upload, turn, step: step.seq, callId, model, kind })
+      grants.set(session, { upload, turn, step: step.seq, callId, model, kind, part })
       return true
     } finally { await lease.release() }
   }

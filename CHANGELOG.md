@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.15
+
+- Move the Astra attachment action from the model picker to the standard composer **+ → Commands** menu. Select `/astra-media` for an actual upload. The built-in File action and other models are unchanged.
+- Account for Codex's combined 64 MiB decoded audio budget (24 kHz mono PCM16), not just compressed file sizes. A 24:57 recording no longer sends both clips together.
+- For recordings above that budget, Astra receives the first 20 minutes and can request the remainder on a separate step via `listen_audio` with `part: 2`. The second step consumes additional quota. If the tool is unavailable, submit the remaining clip separately.
+
 ## 0.5.14
 
 - Add **Attach audio or video** to the active GPT-6.3 Astra menu. Desktop users can stage an actual file upload instead of an `@path` mention. Choosing a file never submits a message.

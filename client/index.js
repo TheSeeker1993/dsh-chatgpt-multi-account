@@ -1253,10 +1253,7 @@ window.__ModuleLoader__.load({
 .gl-model-cell>.gl-model-star { position:absolute; inset-inline-end:5px; inset-block:0; margin-block:auto; z-index:1 }
 .gl-picker-footer .gl-new-chat-defaults { margin-inline-start:0; min-height:30px; min-width:0; font-size:11px; line-height:16px }
 .gl-picker-footer .gl-picker-admin-switch { margin-inline-start:auto }
-.gl-astra-media { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-width:0 }
-.gl-astra-media .gl-btn { font-size:12px; min-height:30px; height:auto; white-space:normal; padding:4px 8px; overflow-wrap:anywhere }
-.gl-astra-media small { flex:1 1 152px; color:var(--dsw-alias-label-secondary); font-size:11px; line-height:1.35; overflow-wrap:anywhere }
-.gl-astra-media [role=alert] { flex-basis:100%; margin:0 }
+.gl-media-notice { font-size:12px; color:var(--dsw-alias-label-secondary); max-width:32ch; white-space:normal; overflow-wrap:anywhere }
 .gl-picker-head .gl-picker-provider-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; flex:0 1 127px; min-width:0; margin-inline-end:auto }
 .gl-picker-head .gl-picker-provider-tabs>.gl-model-cell { justify-content:center; text-align:center; font-size:11px; line-height:16px; height:30px; min-height:30px; padding:3px 4px }
 .gl-picker-provider-tabs>.gl-model-cell[aria-pressed=true] { color:var(--dsw-alias-state-business-primary); border-color:var(--dsw-alias-state-business-primary) }
@@ -1894,7 +1891,29 @@ window.__ModuleLoader__.load({
         }
       }
     }
-    function AstraMedia({ t, sessionId, directory, model, inputActions, useAccess, useInput, useSession, getDraftService, disabled, close }) {
+    function mediaCommand(t) {
+      const targets = new Map()
+      const target = ({ sessionId }) => targets.get(sessionId)
+      function MediaIcon({ size = 16, className }) {
+        return h('svg', { className, width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+          strokeWidth: 1.8, strokeLinecap: 'round', 'aria-hidden': true }, h('path', { d: 'M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4' }))
+      }
+      return {
+        bind(sessionId, control) {
+          targets.set(sessionId, control)
+          return () => { if (targets.get(sessionId) === control) targets.delete(sessionId) }
+        },
+        command: {
+          name: 'astra-media', icon: MediaIcon, label: () => text(t, 'mediaAttach') + ' · Astra',
+          description: () => text(t, 'mediaHint'), available: session => target(session)?.ready() === true,
+          ui: { kind: 'action', run(session) {
+            const control = target(session)
+            if (control?.ready()) control.open()
+          } },
+        },
+      }
+    }
+    function AstraMedia({ t, sessionId, directory, model, inputActions, useAccess, useInput, useSession, getDraftService, disabled, media }) {
       const canSend = useAccess('session/prompt')
       const canUpload = useAccess('fileUploads/upload')
       const live = useSession(s => s.openState === 'open' && !s.removed && s.subagent === null)
@@ -1902,9 +1921,24 @@ window.__ModuleLoader__.load({
       const phase = useInput(s => s.phase)
       const picker = React.useRef(null)
       const [error, setError] = React.useState(null)
-      const hint = React.useId()
-      if (!canSend || !canUpload || !live || !Array.isArray(ids) || !getDraftService()) return null
+      const enabled = canSend && canUpload && live && Array.isArray(ids) && !!getDraftService()
       const blocked = disabled || phase !== 'plain'
+      React.useLayoutEffect(() => {
+        if (!enabled || blocked) return
+        return media.bind(sessionId, {
+          ready: () => {
+            const current = directory.store.getSnapshot().current
+            return !!picker.current && isAstraRoute(current) && current.model === model && !!getDraftService()
+          },
+          open: () => { setError(null); picker.current?.click() },
+        })
+      }, [enabled, blocked, media, sessionId, directory, model, getDraftService])
+      React.useEffect(() => {
+        if (!error) return
+        const timer = setTimeout(() => setError(null), 8000)
+        return () => clearTimeout(timer)
+      }, [error])
+      if (!enabled) return null
       const pick = e => {
         const node = e.currentTarget
         const file = node.files?.[0]
@@ -1915,17 +1949,14 @@ window.__ModuleLoader__.load({
         if (blocked || !service || !isAstraRoute(current) || current.model !== model) { setError('mediaFailed'); return }
         const failure = addMediaDraft(service, inputActions, sessionId, ids, file)
         // After acceptance, DSH owns progress, upload errors, retries and removal.
-        if (failure) setError(failure)
-        else close()
+        setError(failure)
       }
-      return h('div', { className: 'gl-astra-media' },
-        h('input', { type: 'file', hidden: true, ref: picker, accept: astraMediaAccept, 'data-gl-astra-media': 'file', disabled: blocked, onChange: pick }),
-        h('button', { type: 'button', className: 'gl-btn', 'data-gl-astra-media': 'pick', 'aria-describedby': hint, disabled: blocked,
-          onClick: () => { if (!blocked) { setError(null); picker.current?.click() } } }, text(t, 'mediaAttach')),
-        h('small', { id: hint }, text(t, 'mediaHint')),
-        error ? h('p', { className: 'gl-note', role: 'alert' }, text(t, error)) : null)
+      return h(React.Fragment, null,
+        h('input', { type: 'file', hidden: true, ref: picker, accept: astraMediaAccept, 'data-gl-astra-media': 'file',
+          'aria-label': text(t, 'mediaAttach'), disabled: blocked, onChange: pick }),
+        error ? h('span', { className: 'gl-media-notice', role: 'alert' }, text(t, error)) : null)
     }
-    function UnifiedPicker({ t, sessionId, useSession, directory, locked, useAccess, useInput, inputActions, getDraftService }) {
+    function UnifiedPicker({ t, sessionId, useSession, directory, locked, useAccess, useInput, inputActions, getDraftService, media }) {
       const activated = advancedActivation.useEnabled()
       const modeEnabled = developerMode.useEnabled()
       const simple = !(activated && modeEnabled)
@@ -2232,6 +2263,10 @@ window.__ModuleLoader__.load({
       const limitRows = previewQuota?.windows ?? []
       return h(React.Fragment, null,
         h('style', null, css + pickerCss + presentationCss),
+        selectedAccount?.configured && isAstraRoute(state.current) && media &&
+          typeof useAccess === 'function' && typeof useInput === 'function' && typeof inputActions?.addAttachments === 'function' && getDraftService
+          ? h(AstraMedia, { key: JSON.stringify([sessionId, selectedId, state.current.model]), t, sessionId, directory, model: state.current.model,
+            inputActions, useAccess, useInput, useSession, getDraftService, disabled: !!(busy || selecting || resetBusy), media }) : null,
         h('button', { ref: trigger, type: 'button', className: 'gl-picker-trigger', 'aria-label': triggerLabel, onClick: () => { if (resetBusy || inFlight.current) return; if (open) { close(); return } setQuery(''); setTab(state.current?.provider === 'chatgpt-session' || !state.current?.provider ? 'gpt' : 'other'); setPreviewId(selectedId ?? null); setOtherProvider(state.current?.provider ?? null); setOpen(true) }, disabled: !!locked || resetBusy, 'aria-haspopup': 'dialog', 'aria-expanded': open },
           h('span', { className: 'gl-trigger-model' }, modelLabel), accountLabel ? h('span', { className: 'gl-trigger-account' }, '· ' + accountLabel) : null, state.current?.provider === 'chatgpt-session' && selectedId ? h('small', { className: 'gl-picker-quota', 'aria-hidden': true }, triggerQuotaText(quotas[selectedId], true)) : null, ' ▾'),
         h('dialog', { ref: dialog, popover: 'manual', tabIndex: -1, className: 'gl-picker-dialog gl-picker-widget', 'aria-modal': false, 'aria-label': text(t, 'pickerTitle'), onCancel: e => { e.preventDefault(); close() }, onClick: e => { if (e.target === dialog.current) close() } },
@@ -2291,10 +2326,6 @@ window.__ModuleLoader__.load({
                   h(MiniCardOrb, { seed: visibleModels.indexOf(model) + 5 }), h('span', { className: 'gl-mini-label' }, model.name), recommended ? ModelStar : null)
               }), reservedModels.map(id => h('span', { key: 'reserved:' + id, className: 'gl-model-cell', style: { visibility: 'hidden' }, 'aria-hidden': true }))),
                 !simple && tab === 'gpt' && availableCatalog.rows.filter(row => row.registration === 'unconfirmed' && !row.id.includes('--ctx-')).map(row => h('p', { key: row.id, className: 'gl-note' }, row.id + ' — ' + text(t, 'catalogUnconfirmed'))),
-              open && tab === 'gpt' && previewIsCurrent && selectedAccount?.configured && isAstraRoute(state.current) &&
-                typeof useAccess === 'function' && typeof useInput === 'function' && typeof inputActions?.addAttachments === 'function' && getDraftService
-                ? h(AstraMedia, { key: JSON.stringify([sessionId, selectedId, state.current.model]), t, sessionId, directory, model: state.current.model,
-                  inputActions, useAccess, useInput, useSession, getDraftService, disabled: !!(busy || selecting || resetBusy), close }) : null,
               h('div', { className: 'gl-picker-footer' },
                  tab === 'gpt' ? h(NewChatDefaults, { open, combo: newChatCombo(state.current, nativeModels, previewIsCurrent && currentModelListed && levels.some(level => level.id === displayedEffort) ? selectedAccount : null, displayedEffort, tab), disabled: !!locked, selecting, t }) : null,
                  activated ? h('label', { className: 'gl-new-chat-defaults gl-picker-admin-switch' },
@@ -3392,6 +3423,10 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, copy), 'dsh-gpt-link: locale')
         const t = ctx.locale.bind(NS)
+        const media = mediaCommand(t)
+        ctx.inject(['commandUi'], child => {
+          child.effect(() => child.commandUi.register(media.command), 'chatgpt: Astra media in composer menu')
+        })
         // Keep the core picker/settings usable in profiles without the web RPC.
         let readWebProviders
         ctx.inject(['remote.web'], child => {
@@ -3420,7 +3455,7 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.input.model', () => ctx.slots.register({
           name: 'conversation.input.model', priority: -100, locale: NS,
         }, props => h(UnifiedPicker, { ...props, t, directory: ctx.modelDirectories.directoryFor(props.sessionId),
-          getDraftService: () => mediaDraftService(ctx) })))
+          media, getDraftService: () => mediaDraftService(ctx) })))
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: 'codex-link',

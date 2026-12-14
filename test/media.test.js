@@ -131,7 +131,7 @@ test('Codex media hook preserves other user messages, input order and upstream h
   const native = { streamSimple: (_, body, options) => options.onPayload(body) }
   const base = new Map([['openai-codex', { piProvider: native }]])
   const model = { api: 'openai-codex-responses', id: astra, baseUrl: 'https://chatgpt.com/backend-api' }
-  const request = (media, content, previous = []) => mediaProfiles(base, { marker, media }).get('openai-codex').piProvider.streamSimple(model,
+  const request = (media, content, previous = [], part) => mediaProfiles(base, { marker, media, part }).get('openai-codex').piProvider.streamSimple(model,
     { model: astra, input: [...previous, { role: 'user', content }] }, { onPayload: body => ({ ...body, flag: true }) })
   const text = value => ({ type: 'input_text', text: value })
   const original = [text('before'), text(marker), text('after')]
@@ -157,6 +157,18 @@ test('Codex media hook preserves other user messages, input order and upstream h
   assert.deepEqual(blocks.slice(2, 5).map(p => p.type), ['input_audio', 'input_text', 'input_audio'])
   assert.match(blocks[3].text, /1200\.000 s/)
   assert.match(blocks[4].audio_url, /^data:audio\/wav;base64,/)
+  const recording = { ...split, duration: 1497, continuation: { start: 1200, audio: Buffer.from('end'), audioMime: 'audio/mp4' } }
+  for (const duration of [1398, 1497, 2400]) {
+    const media = { ...recording, duration }
+    const first = (await request(media, original)).input[0].content
+    const second = (await request(media, original, [], 2)).input[0].content
+    assert.deepEqual(first.filter(p => p.type === 'input_audio').map(p => p.audio_url), ['data:audio/mp4;base64,dGVzdA=='])
+    assert.deepEqual(second.filter(p => p.type === 'input_audio').map(p => p.audio_url), ['data:audio/mp4;base64,ZW5k'])
+    assert.ok(first.some(p => p.text?.includes('listen_audio with part=2')))
+    assert.ok(second.some(p => p.text?.includes('from 1200.000 s')))
+  }
+  await assert.rejects(request(split, original, [], 2), { code: 'MEDIA_UNAVAILABLE' })
+  await assert.rejects(request(recording, original, previous('input_audio', 'audio_url', 10)), { code: 'MEDIA_LIMIT' })
   await assert.rejects(request({ ...split, duration: 2401 }, original), { code: 'MEDIA_LIMIT' })
   await assert.rejects(request({ ...split, frames: [frame] }, original), { code: 'MEDIA_LIMIT' })
   await assert.rejects(request(long, original, previous('input_audio', 'audio_url', 50 * 1048576)), { code: 'MEDIA_LIMIT' })

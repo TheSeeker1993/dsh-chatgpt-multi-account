@@ -169,9 +169,10 @@ for (const [mode, effort, suffix = ''] of [['persistent', 'disabled'], ['ultra',
   syntheticMode = undefined
 }
 if (process.env.DSH_MEDIA_SMOKE === '1') {
-  for (const [ext, mode, suffix, split] of [['ogg', 'high', ''], ['mp4', 'persistent', '--ctx-500k'], ['mp4', 'ultra', ''], ['wav', 'low', '', true]]) {
+  for (const [ext, mode, suffix, split] of [['ogg', 'high', ''], ['mp4', 'persistent', '--ctx-500k'], ['mp4', 'ultra', ''], ['wav', 'low', '', 1207], ['ogg', 'low', '', 1497]]) {
     const video = ext === 'mp4'
-    const sample = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', split ? 'anullsrc=r=8000:cl=mono:d=1207' : 'sine=frequency=725:duration=1',
+    const separate = split === 1497
+    const sample = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', split ? `anullsrc=r=8000:cl=mono:d=${split}` : 'sine=frequency=725:duration=1',
       ...(video ? ['-f', 'lavfi', '-i', 'color=blue:s=160x96:r=10:d=1', '-movflags', 'frag_keyframe+empty_moov'] : []),
       '-f', ext, 'pipe:1'], { timeout: 10000, maxBuffer: 21 * 1024 * 1024, windowsHide: true })
     assert.equal(sample.status, 0)
@@ -204,19 +205,19 @@ if (process.env.DSH_MEDIA_SMOKE === '1') {
     assert.equal(wire.reasoning.effort, { low: 'low', high: 'high', persistent: 'disabled', ultra: 'xhigh' }[mode])
     const content = wire.input.find(i => i.role === 'user' && i.content.some(c => c.text === 'Describe')).content
     const audio = content.filter(c => c.type === 'input_audio')
-    assert.equal(audio.length, split ? 2 : 1)
+    assert.equal(audio.length, split && !separate ? 2 : 1)
     if (split) {
       assert.match(audio[0].audio_url, /^data:audio\/mp4;base64,/)
       assert.ok(content.some(p => p.text?.includes('1200.000 s')))
     }
-    assert.match(audio.at(-1).audio_url, /^data:audio\/wav;base64,UklGR/)
+    if (!separate) assert.match(audio.at(-1).audio_url, /^data:audio\/wav;base64,UklGR/)
     assert.ok(content.some(c => c.type === 'input_image' && c.image_url.startsWith('data:image/jpeg;base64,')) === video)
     assert.ok(!JSON.stringify(wire).includes('dsh-media:'))
     assert.ok(!JSON.stringify(chunks).includes('base64,'))
     assert.equal(user.content[1].type, 'file')
     assert.ok(!content.some(p => p.text === ctx.llm.fileRequestText(ref)))
     assert.ok(content.some(p => p.text?.includes('Analyze the following media directly')))
-    if (mode === 'high' || mode === 'ultra') {
+    if (mode === 'high' || mode === 'ultra' || separate) {
       const saved = { ...ctx.agents }
       const agent = { id: sessionId, status: 'running', session, model: { current: () => ({ provider, model }) } }
       const name = video ? 'view_video' : 'listen_audio', callId = 'call_synthetic'
@@ -231,13 +232,14 @@ if (process.env.DSH_MEDIA_SMOKE === '1') {
       ]
       session.seq = 10; session.surface.nodes.push(7)
       session.readEvents = async (start, end) => events.filter(e => e.seq >= start && e.seq < end)
-      const value = await definition.execute({}, { agent, callId, rootCallId: callId, name, definition,
+      const args = separate ? { part: 2 } : {}
+      const value = await definition.execute(args, { agent, callId, rootCallId: callId, name, definition,
         signal: options.signal, toolStep: { agent, declares: d => d === definition } })
       const receipt = { role: 'tool', id: 'receipt', toolCallId: callId, source: { kind: 'tool', callId }, content: definition.output.render({}, value) }
       events.push({ type: 'tool/result', data: { message: receipt }, surfaceOp: 'append', seq: 10 }, { type: 'step/start', seq: 12 })
       session.seq = 13; session.surface.nodes.push(10); step.seq = 12
       const toolCall = { role: 'assistant', id: 'assistant-call', source: { kind: 'model', provider, model },
-        content: [{ type: 'tool-call', name, id: callId, arguments: '{}' }] }
+        content: [{ type: 'tool-call', name, id: callId, arguments: JSON.stringify(args) }] }
       const follow = markAgentLoopRequest(Object.freeze({ ...options, messages: [...messages, again, toolCall, receipt] }))
       const next = () => adapter.stream({ ...follow, messages: projectFilesToText(follow.messages, () => '/synthetic') })
       wire = undefined
@@ -245,7 +247,12 @@ if (process.env.DSH_MEDIA_SMOKE === '1') {
       assert.equal(replay.find(c => c.type === 'finish')?.reason.kind, 'stop')
       const last = wire.input.findLast(i => i.role === 'user')
       assert.ok(last.content.some(p => p.text?.startsWith('Requested replay.')))
-      assert.equal(last.content.find(p => p.type === 'input_audio').audio_url, audio[0].audio_url)
+      const clips = wire.input.flatMap(i => Array.isArray(i.content) ? i.content.filter(p => p.type === 'input_audio') : [])
+      assert.equal(clips.length, 1)
+      if (separate) {
+        assert.ok(last.content.some(p => p.text?.includes('Part 2 of 2 ONLY, from 1200.000 s to 1497.000 s')))
+        assert.ok(clips[0].audio_url !== audio[0].audio_url)
+      } else assert.equal(clips[0].audio_url, audio[0].audio_url)
       assert.equal(last.content.some(p => p.type === 'input_image'), video)
       assert.ok(!JSON.stringify(receipt).includes('base64,'))
       wire = undefined
