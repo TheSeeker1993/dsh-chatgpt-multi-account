@@ -1,4 +1,5 @@
 import { modeProfiles } from './codex-modes.js'
+import { installMedia, mediaProfiles } from './media.js'
 import { contextRoutes, contextDescriptor, contextProfiles } from './context-windows.js'
 
 export const SESSION_PROVIDER = 'chatgpt-session'
@@ -119,7 +120,7 @@ const DAY = 86400000
 const deadlineFailure = () => failure('REASONING_DEADLINE_EXCEEDED', 'Persistent: истёк срок в 24 часа. Упростите задачу или добавьте контекст.')
 
 /** Dependency injection keeps routing/lease behavior testable without importing the Host runtime. */
-export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry, checkMode, now = Date.now }, accounts) {
+export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry, checkMode, prepareMedia, now = Date.now }, accounts) {
   const delegates = new Map()
   // Same user turn across tool calls and retries. No history or account data goes to disk.
   const deadlines = new Map()
@@ -201,6 +202,11 @@ export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountA
             }
           }
         }
+        if (prepareMedia && request.model === 'gpt-6.3-astra') {
+          const attachment = await prepareMedia(request, options)
+          request.signal?.throwIfAborted()
+          if (attachment) variant = { ...variant, attachment }
+        }
         const adapter = variant ? makeAccountAdapter(accounts.credentialStore(lease.accountId), variant) : delegateFor(lease.accountId)
         const prepared = await adapter.prepareCall(NATIVE_PROVIDER, request.model, request.signal)
         request.signal?.throwIfAborted()
@@ -229,7 +235,7 @@ export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountA
 
 /** Install a separate route; the existing openai-codex adapter and its grant remain untouched. */
 export async function installRouting(ctx, accounts, registry, refreshForDispatch) {
-  const [{ LlmAdapter, resolveRetryPolicy, resolveImageAttachmentAccess }, { PiAiAdapter }, { openaiCodexProvider }] = await Promise.all([
+  const [{ LlmAdapter, resolveRetryPolicy, resolveImageAttachmentAccess, isAgentLoopRequest }, { PiAiAdapter }, { openaiCodexProvider }] = await Promise.all([
     ctx.loader.import('@deepseek-ai/dsh-llm'),
     ctx.loader.import('@deepseek-ai/dsh-llm-pi-ai'),
     ctx.loader.import('@earendil-works/pi-ai/providers/openai-codex'),
@@ -249,7 +255,8 @@ export async function installRouting(ctx, accounts, registry, refreshForDispatch
     profiles: variant ? () => {
       const base = currentProfiles()
       const scoped = variant.route ? contextProfiles(base, variant.route) : base
-      return variant.mode ? modeProfiles(scoped, variant.mode, variant.wire, variant.deadline, variant.model) : scoped
+      const modes = variant.mode ? modeProfiles(scoped, variant.mode, variant.wire, variant.deadline, variant.model) : scoped
+      return variant.attachment ? mediaProfiles(modes, variant.attachment) : modes
     } : currentProfiles,
     resolveApiKey: async () => undefined,
     auth: { credentials, authContext },
@@ -266,6 +273,7 @@ export async function installRouting(ctx, accounts, registry, refreshForDispatch
   const { createModeAccess } = await import('./mode-access.js')
   const checkMode = createModeAccess(accounts, { refreshForDispatch })
   ctx.effect(() => () => checkMode.dispose(), 'dsh-gpt-link: reasoning catalog')
-  const adapter = createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry, checkMode }, accounts)
+  const prepareMedia = installMedia(ctx, isAgentLoopRequest, contexts.base)
+  const adapter = createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry, checkMode, prepareMedia }, accounts)
   return ctx.llm.registerAdapter([SESSION_PROVIDER], adapter)
 }

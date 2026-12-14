@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.12
+
+- Send audio from new owner-uploaded MP3, WAV, OGG and M4A attachments to GPT-6.3 Astra as native audio. No transcription service or separate API key is required.
+- Sample up to six timestamped JPEG frames and the first audio track from MP4, MOV, WebM and MKV files. This is not a continuous video stream or the hosted `video_read` tool.
+- Require local FFmpeg and FFprobe with `fd` input. Limit media to one file per message, 32 MiB and 120 seconds. Do not recover uploads from paths, historical messages or helper requests.
+
 ## 0.5.11
 
 - Show Ultra and Persistent only in the advanced picker. Allow selecting a standard effort to exit either mode in the compact picker.

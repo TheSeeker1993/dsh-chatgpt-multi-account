@@ -2,6 +2,8 @@
 // Uses only synthetic credentials; never reads the user's credential store.
 import assert from 'node:assert/strict'
 import { zstdDecompressSync } from 'node:zlib'
+import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -19,8 +21,16 @@ globalThis.fetch = async (url, init) => {
   assert.equal(String(url), 'https://chatgpt.com/backend-api/codex/responses')
   assert.equal(wire, undefined)
   wire = JSON.parse(Buffer.from(new Headers(init.headers).get('content-encoding') === 'zstd' ? zstdDecompressSync(init.body) : init.body).toString())
-  const response = { id: 'response_synthetic', status: 'completed', output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } }
-  return new Response(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+  const item = { type: 'message', id: 'msg_mock', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'OK', annotations: [] }] }
+  const response = { id: 'response_synthetic', status: 'completed', output: [item], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } }
+  const events = [
+    { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } },
+    { type: 'response.content_part.added', output_index: 0, content_index: 0, part: { ...item.content[0], text: '' } },
+    { type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: 'OK' },
+    { type: 'response.output_item.done', output_index: 0, item },
+    { type: 'response.completed', response },
+  ]
+  return new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } })
 }
 const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
 async function runtimeImport(name) {
@@ -30,6 +40,7 @@ async function runtimeImport(name) {
   }
   return import(pathToFileURL(require.resolve(name)).href)
 }
+const { markAgentLoopRequest, projectFilesToText, fileHandleText } = await runtimeImport('@deepseek-ai/dsh-llm')
 const routes = new Map(), routeSpecs = new Map(), effects = [], records = new Map(), flows = new Map()
 const tables = new Map(), listeners = new Map(), searchProviders = new Map(), injections = []
 let adapter
@@ -39,7 +50,8 @@ const ctx = {
   effect(fn) { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose) },
   on(name, fn) { listeners.set(name, fn) },
   get() { return undefined },
-  agents: { get() { return undefined }, currentInitiator() { return undefined } }, sessions: { get() { return undefined } },
+  agents: { get() { return undefined }, currentInitiator() { return undefined },
+    turnBoundaryOf: () => ({ openTurnStartSeq: 0, lastStepBoundary: { kind: 'start', seq: 1 } }) }, sessions: { get() { return undefined } },
   inject(names, callback) { assert.deepEqual(names, ['web', 'settings']); injections.push(callback(this)) },
   web: { registerSearchProvider(provider) { searchProviders.set(provider.id, provider); return () => searchProviders.delete(provider.id) } },
   settings: { describe() { return [] }, update() { throw new Error('Installation must not change search or fetch settings') } },
@@ -64,7 +76,8 @@ const ctx = {
     cancel() {}, begin() { throw new Error('Smoke test must not start real OAuth') },
   },
   connection: { fetch: { register(route) { routeSpecs.set(route.path, route); routes.set(route.path, route.fetch) } } },
-  llm: { registerAdapter(ids, value) { assert.deepEqual(ids, ['chatgpt-session']); adapter = value; return () => {} } },
+  llm: { fileRequestText: ref => fileHandleText(ref, '/synthetic'),
+    registerAdapter(ids, value) { assert.deepEqual(ids, ['chatgpt-session']); adapter = value; return () => {} } },
 }
 await apply(ctx, {})
 await Promise.all(injections)
@@ -150,6 +163,52 @@ for (const [mode, effort, suffix = ''] of [['persistent', 'disabled'], ['ultra',
   assert.equal(wire.context_window, undefined)
   assert.ok(chunks.some(chunk => chunk.type === 'finish'))
   syntheticMode = undefined
+}
+if (process.env.DSH_MEDIA_SMOKE === '1') {
+  for (const [ext, mode, suffix] of [['wav', 'high', ''], ['mp4', 'persistent', '--ctx-500k'], ['mp4', 'ultra', '']]) {
+    const video = ext === 'mp4'
+    const sample = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=725:duration=1',
+      ...(video ? ['-f', 'lavfi', '-i', 'color=blue:s=160x96:r=10:d=1', '-movflags', 'frag_keyframe+empty_moov'] : []),
+      '-f', ext, 'pipe:1'], { timeout: 10000, windowsHide: true })
+    assert.equal(sample.status, 0)
+    const bytes = sample.stdout
+    // FFmpeg cannot seek on stdout and leaves the two RIFF lengths at UINT32_MAX.
+    if (!video) {
+      bytes.writeUInt32LE(bytes.length - 8, 4)
+      const data = bytes.indexOf('data')
+      assert.ok(data > 0)
+      bytes.writeUInt32LE(bytes.length - data - 8, data + 4)
+    }
+    const ref = { name: `synthetic.${ext}`, bytes: bytes.length, attachmentId: 'sha256:' + createHash('sha256').update(bytes).digest('hex') }
+    const user = { role: 'user', id: 'human', source: { kind: 'user', rpcId: 'owner' },
+      content: [{ type: 'text', text: 'Describe' }, { type: 'file', attachment: ref }] }
+    const model = 'gpt-6.3-astra' + suffix, provider = 'chatgpt-session', sessionId = 'synthetic-session'
+    const session = { id: sessionId, header: {}, requestHeader: () => ({ config: { provider, model } }),
+      seq: 4, surface: { nodes: [2, 3] }, isOwnSeq: () => true,
+      readEvents: async () => [{ type: 'user/message', data: user, surfaceOp: 'append', seq: 2 }] }
+    ctx.sessions.get = key => key === sessionId ? session : undefined
+    ctx.get = name => name === 'attachments' ? { async *readFileStream(file) { assert.deepEqual(file, ref); yield bytes } } : undefined
+    const messages = [user, { role: 'user', id: 'context', source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'Runtime reminder' }] }]
+    const options = markAgentLoopRequest(Object.freeze({ provider, model, sessionId, reasoningEffort: mode,
+      messages, signal: new AbortController().signal }))
+    const projected = projectFilesToText(messages, () => '/synthetic')
+    syntheticMode = mode; wire = undefined
+    const chunks = await Array.fromAsync(listeners.get('llm/stream')(options, () => adapter.stream({ ...options, messages: projected })))
+    const finish = chunks.find(c => c.type === 'finish')
+    assert.equal(finish?.reason.kind, 'stop', `${mode}: ${finish?.reason.failure?.message?.slice(0, 180)}`)
+    assert.equal(wire.model, 'gpt-6.3-astra')
+    assert.equal(wire.reasoning.effort, { high: 'high', persistent: 'disabled', ultra: 'xhigh' }[mode])
+    const content = wire.input.find(i => i.role === 'user' && i.content.some(c => c.text === 'Describe')).content
+    const audio = content.filter(c => c.type === 'input_audio')
+    assert.equal(audio.length, 1)
+    assert.match(audio[0].audio_url, /^data:audio\/wav;base64,UklGR/)
+    assert.ok(content.some(c => c.type === 'input_image' && c.image_url.startsWith('data:image/jpeg;base64,')) === video)
+    assert.ok(!JSON.stringify(wire).includes('dsh-media:'))
+    assert.ok(!JSON.stringify(chunks).includes('base64,'))
+    assert.equal(user.content[1].type, 'file')
+    syntheticMode = undefined
+  }
+  console.log('Media smoke passed: real DSH file projection, FFmpeg and Codex codec; no network.')
 }
 assert.equal((await call('/api/chatgpt-accounts', { action: 'remove', accountId: id })).status, 200)
 assert.equal(records.size, 0)
