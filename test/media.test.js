@@ -54,7 +54,7 @@ test('media is scoped to the owning request under its lease, including Persisten
   const { variant, request, store } = f.captured[0]
   assert.equal(variant.mode, 'persistent'); assert.equal(variant.route.size, 500000)
   assert.equal(variant.attachment.media, sample); assert.equal(store, 's')
-  assert.equal(request.messages[0].content[1].text, variant.attachment.marker)
+  assert.equal(request.messages[0].content[0].text, variant.attachment.marker)
   assert.deepEqual(projected.messages, before)
   await Array.fromAsync(f.adapter.stream(projected))
   assert.equal(f.captured[1].variant.attachment, undefined)

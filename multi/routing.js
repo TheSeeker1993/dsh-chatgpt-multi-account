@@ -1,5 +1,7 @@
 import { modeProfiles } from './codex-modes.js'
 import { installMedia, mediaProfiles } from './media.js'
+import { createMediaReplay } from './media-replay.js'
+import { installMediaTools } from './media-tools.js'
 import { contextRoutes, contextDescriptor, contextProfiles } from './context-windows.js'
 
 export const SESSION_PROVIDER = 'chatgpt-session'
@@ -203,7 +205,7 @@ export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountA
           }
         }
         if (prepareMedia && request.model === 'gpt-6.3-astra') {
-          const attachment = await prepareMedia(request, options)
+          const attachment = await prepareMedia(request, options, replayIdentity)
           request.signal?.throwIfAborted()
           if (attachment) variant = { ...variant, attachment }
         }
@@ -212,6 +214,9 @@ export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountA
         request.signal?.throwIfAborted()
         for await (const chunk of prepared.stream(request)) {
           request.signal?.throwIfAborted()
+          if (chunk.type === 'finish' && ['stop', 'tool-calls', 'max-tokens'].includes(chunk.reason?.kind)) {
+            variant?.attachment?.accepted?.()
+          }
           // Native response IDs/signatures can be account-bound. Preserve replay only
           // when the next dispatch authenticates as the same explicitly bound account.
           yield chunk.type === 'finish' && chunk.replayState
@@ -273,7 +278,9 @@ export async function installRouting(ctx, accounts, registry, refreshForDispatch
   const { createModeAccess } = await import('./mode-access.js')
   const checkMode = createModeAccess(accounts, { refreshForDispatch })
   ctx.effect(() => () => checkMode.dispose(), 'dsh-gpt-link: reasoning catalog')
-  const prepareMedia = installMedia(ctx, isAgentLoopRequest, contexts.base)
+  const replay = createMediaReplay(ctx, accounts)
+  const prepareMedia = installMedia(ctx, isAgentLoopRequest, contexts.base, undefined, replay)
+  if (prepareMedia) ctx.inject(['tools'], child => installMediaTools(child, replay.authorize))
   const adapter = createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry, checkMode, prepareMedia }, accounts)
   return ctx.llm.registerAdapter([SESSION_PROVIDER], adapter)
 }

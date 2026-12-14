@@ -1253,6 +1253,10 @@ window.__ModuleLoader__.load({
 .gl-model-cell>.gl-model-star { position:absolute; inset-inline-end:5px; inset-block:0; margin-block:auto; z-index:1 }
 .gl-picker-footer .gl-new-chat-defaults { margin-inline-start:0; min-height:30px; min-width:0; font-size:11px; line-height:16px }
 .gl-picker-footer .gl-picker-admin-switch { margin-inline-start:auto }
+.gl-astra-media { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-width:0 }
+.gl-astra-media .gl-btn { font-size:12px; min-height:30px; height:auto; white-space:normal; padding:4px 8px; overflow-wrap:anywhere }
+.gl-astra-media small { flex:1 1 152px; color:var(--dsw-alias-label-secondary); font-size:11px; line-height:1.35; overflow-wrap:anywhere }
+.gl-astra-media [role=alert] { flex-basis:100%; margin:0 }
 .gl-picker-head .gl-picker-provider-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; flex:0 1 127px; min-width:0; margin-inline-end:auto }
 .gl-picker-head .gl-picker-provider-tabs>.gl-model-cell { justify-content:center; text-align:center; font-size:11px; line-height:16px; height:30px; min-height:30px; padding:3px 4px }
 .gl-picker-provider-tabs>.gl-model-cell[aria-pressed=true] { color:var(--dsw-alias-state-business-primary); border-color:var(--dsw-alias-state-business-primary) }
@@ -1852,7 +1856,76 @@ window.__ModuleLoader__.load({
         contextButtons)
     }
 
-    function UnifiedPicker({ t, sessionId, useSession, directory, locked }) {
+    const astraMediaAccept = '.mp3,.wav,.ogg,.m4a,.mp4,.mov,.webm,.mkv'
+    function astraMediaLimit(name) {
+      if (typeof name !== 'string') return 0
+      return /\.(mp3|wav|ogg|m4a)$/i.test(name) ? 100 : /\.(mp4|mov|webm|mkv)$/i.test(name) ? 512 : 0
+    }
+    function isAstraRoute(route) {
+      return route?.provider === 'chatgpt-session' && baseModelId(route.model) === 'gpt-6.3-astra'
+    }
+    // Desktop's general file picker replaces local files with @path. Use the same
+    // draft registry as DSH's upload branch, only for a file picked in this control.
+    // These are optional controller methods in 0.3.0-rc.1, not the public input API.
+    function mediaDraftService(ctx) {
+      try {
+        const service = ctx.get?.('conversation')
+        if (['createDrafts', 'resolveDraftAttachments', 'releaseDraftAttachments'].every(k => typeof service?.[k] === 'function')) return service
+      } catch { /* Older clients may have no draft registry. Leave the normal picker alone. */ }
+    }
+    function addMediaDraft(service, inputActions, sessionId, ids, file) {
+      const max = astraMediaLimit(file?.name)
+      if (!max || !Number.isSafeInteger(file.size) || file.size < 1 || /^image\//i.test(file.type)) return 'mediaInvalid'
+      if (file.size > max * 1024 * 1024) return 'mediaSize'
+      let drafts, accepted = false
+      try {
+        const existing = service.resolveDraftAttachments(ids)
+        if (existing.length !== ids.length) return 'mediaFailed'
+        if (existing.some(d => d.kind === 'file' && astraMediaLimit(d.file?.name))) return 'mediaDuplicate'
+        drafts = service.createDrafts(sessionId, [file], true)
+        if (drafts?.length === 1 && drafts[0]?.kind === 'file' && drafts[0].id) {
+          accepted = inputActions.addAttachments([drafts[0].id]) === true
+        }
+        return accepted ? null : 'mediaFailed'
+      } catch { return 'mediaFailed' }
+      finally {
+        if (!accepted && drafts?.length) {
+          try { service.releaseDraftAttachments(drafts) } catch { /* Service may already be disposed. */ }
+        }
+      }
+    }
+    function AstraMedia({ t, sessionId, directory, model, inputActions, useAccess, useInput, useSession, getDraftService, disabled, close }) {
+      const canSend = useAccess('session/prompt')
+      const canUpload = useAccess('fileUploads/upload')
+      const live = useSession(s => s.openState === 'open' && !s.removed && s.subagent === null)
+      const ids = useInput(s => s.attachmentIds)
+      const phase = useInput(s => s.phase)
+      const picker = React.useRef(null)
+      const [error, setError] = React.useState(null)
+      const hint = React.useId()
+      if (!canSend || !canUpload || !live || !Array.isArray(ids) || !getDraftService()) return null
+      const blocked = disabled || phase !== 'plain'
+      const pick = e => {
+        const node = e.currentTarget
+        const file = node.files?.[0]
+        node.value = '' // allow reselecting after removal, refusal or upload failure
+        if (!file || node !== picker.current) return
+        const current = directory.store.getSnapshot().current
+        const service = getDraftService()
+        if (blocked || !service || !isAstraRoute(current) || current.model !== model) { setError('mediaFailed'); return }
+        const failure = addMediaDraft(service, inputActions, sessionId, ids, file)
+        // After acceptance, DSH owns progress, upload errors, retries and removal.
+        if (failure) setError(failure)
+        else close()
+      }
+      return h('div', { className: 'gl-astra-media' },
+        h('input', { type: 'file', hidden: true, ref: picker, accept: astraMediaAccept, 'data-gl-astra-media': 'file', disabled: blocked, onChange: pick }),
+        h('button', { type: 'button', className: 'gl-btn', 'data-gl-astra-media': 'pick', 'aria-describedby': hint, disabled: blocked,
+          onClick: () => { if (!blocked) { setError(null); picker.current?.click() } } }, text(t, 'mediaAttach')),
+        h('small', { id: hint }, text(t, 'mediaHint')),
+        error ? h('p', { className: 'gl-note', role: 'alert' }, text(t, error)) : null)
+    }
+    function UnifiedPicker({ t, sessionId, useSession, directory, locked, useAccess, useInput, inputActions, getDraftService }) {
       const activated = advancedActivation.useEnabled()
       const modeEnabled = developerMode.useEnabled()
       const simple = !(activated && modeEnabled)
@@ -2218,6 +2291,10 @@ window.__ModuleLoader__.load({
                   h(MiniCardOrb, { seed: visibleModels.indexOf(model) + 5 }), h('span', { className: 'gl-mini-label' }, model.name), recommended ? ModelStar : null)
               }), reservedModels.map(id => h('span', { key: 'reserved:' + id, className: 'gl-model-cell', style: { visibility: 'hidden' }, 'aria-hidden': true }))),
                 !simple && tab === 'gpt' && availableCatalog.rows.filter(row => row.registration === 'unconfirmed' && !row.id.includes('--ctx-')).map(row => h('p', { key: row.id, className: 'gl-note' }, row.id + ' — ' + text(t, 'catalogUnconfirmed'))),
+              open && tab === 'gpt' && previewIsCurrent && selectedAccount?.configured && isAstraRoute(state.current) &&
+                typeof useAccess === 'function' && typeof useInput === 'function' && typeof inputActions?.addAttachments === 'function' && getDraftService
+                ? h(AstraMedia, { key: JSON.stringify([sessionId, selectedId, state.current.model]), t, sessionId, directory, model: state.current.model,
+                  inputActions, useAccess, useInput, useSession, getDraftService, disabled: !!(busy || selecting || resetBusy), close }) : null,
               h('div', { className: 'gl-picker-footer' },
                  tab === 'gpt' ? h(NewChatDefaults, { open, combo: newChatCombo(state.current, nativeModels, previewIsCurrent && currentModelListed && levels.some(level => level.id === displayedEffort) ? selectedAccount : null, displayedEffort, tab), disabled: !!locked, selecting, t }) : null,
                  activated ? h('label', { className: 'gl-new-chat-defaults gl-picker-admin-switch' },
@@ -3260,6 +3337,19 @@ window.__ModuleLoader__.load({
       Object.assign(copy[lang], { persistentLabel, effortCost, persistentWarning, ultraWarning, effortEnable, effortBeforeSwitch, catalogStale })
     }
 
+    for (const [lang, values] of Object.entries({
+      ru: ['Прикрепить аудио или видео', 'При выборе файл загрузится в DSH. При отправке через Astra звук и кадры получит OpenAI.', 'Выберите непустой файл MP3, WAV, OGG, M4A, MP4, MOV, WebM или MKV.', 'Аудио — до 100 МиБ, видео — до 512 МиБ.', 'Удалите предыдущее медиа из черновика или отправьте его отдельно.', 'Не удалось добавить файл в черновик. Откройте меню и повторите выбор.'],
+      en: ['Attach audio or video', 'Selecting uploads the file to DSH. Sending with Astra shares audio and frames with OpenAI.', 'Choose a nonempty MP3, WAV, OGG, M4A, MP4, MOV, WebM or MKV file.', 'Audio: up to 100 MiB. Video: up to 512 MiB.', 'Remove the previous media attachment or send it separately.', 'Could not add the file to the draft. Reopen the menu and choose it again.'],
+      zh: ['附加音频或视频', '选择后文件将上传到 DSH。通过 Astra 发送时，音频和画面将发送给 OpenAI。', '请选择非空的 MP3、WAV、OGG、M4A、MP4、MOV、WebM 或 MKV 文件。', '音频最大 100 MiB，视频最大 512 MiB。', '请先移除草稿中的媒体或单独发送。', '无法将文件添加到草稿。请重新打开菜单并选择文件。'],
+      ja: ['音声または動画を添付', '選択時にファイルを DSH にアップロードし、Astra で送信時に音声と映像のフレームを OpenAI に送ります。', '空でない MP3、WAV、OGG、M4A、MP4、MOV、WebM、MKV ファイルを選択してください。', '音声は 100 MiB、動画は 512 MiB までです。', '下書きのメディアを削除するか、別々に送信してください。', 'ファイルを下書きに追加できません。メニューを開き直して選択してください。'],
+      es: ['Adjuntar audio o vídeo', 'Al elegir el archivo se sube a DSH. Al enviar con Astra, OpenAI recibe el audio y los fotogramas.', 'Elige un archivo MP3, WAV, OGG, M4A, MP4, MOV, WebM o MKV no vacío.', 'Audio: hasta 100 MiB. Vídeo: hasta 512 MiB.', 'Quita el archivo multimedia anterior o envíalo por separado.', 'No se pudo añadir el archivo al borrador. Vuelve a abrir el menú y selecciónalo de nuevo.'],
+      fr: ['Joindre un audio ou une vidéo', 'Le fichier est envoyé à DSH dès sa sélection. À l’envoi via Astra, OpenAI reçoit le son et les images.', 'Choisissez un fichier MP3, WAV, OGG, M4A, MP4, MOV, WebM ou MKV non vide.', 'Audio : 100 Mio maximum. Vidéo : 512 Mio maximum.', 'Retirez le média précédent ou envoyez-le séparément.', 'Impossible d’ajouter le fichier au brouillon. Rouvrez le menu et sélectionnez-le à nouveau.'],
+      de: ['Audio oder Video anhängen', 'Die Auswahl lädt die Datei zu DSH hoch. Beim Senden mit Astra erhält OpenAI Ton und Einzelbilder.', 'Wähle eine nicht leere MP3-, WAV-, OGG-, M4A-, MP4-, MOV-, WebM- oder MKV-Datei.', 'Audio: bis 100 MiB. Video: bis 512 MiB.', 'Entferne den vorherigen Medienanhang oder sende ihn separat.', 'Datei konnte nicht zum Entwurf hinzugefügt werden. Öffne das Menü erneut und wähle sie noch einmal aus.'],
+      pt: ['Anexar áudio ou vídeo', 'Ao selecionar o arquivo, ele é enviado ao DSH. Ao enviar com Astra, a OpenAI recebe o áudio e os quadros.', 'Escolha um arquivo MP3, WAV, OGG, M4A, MP4, MOV, WebM ou MKV não vazio.', 'Áudio: até 100 MiB. Vídeo: até 512 MiB.', 'Remova a mídia anterior ou envie-a separadamente.', 'Não foi possível adicionar o arquivo ao rascunho. Reabra o menu e selecione-o novamente.'],
+    })) {
+      const [mediaAttach, mediaHint, mediaInvalid, mediaSize, mediaDuplicate, mediaFailed] = values
+      Object.assign(copy[lang], { mediaAttach, mediaHint, mediaInvalid, mediaSize, mediaDuplicate, mediaFailed })
+    }
     for (const [lang, simpleEffortBeforeSwitch] of Object.entries({
       ru: 'Перед сменой аккаунта выберите уровень от low до xhigh.',
       en: 'Select low through xhigh before switching accounts.',
@@ -3329,7 +3419,8 @@ window.__ModuleLoader__.load({
         // Do not filter another provider's DOM or auto-select a model/account.
         ctx.slots.inject('conversation.input.model', () => ctx.slots.register({
           name: 'conversation.input.model', priority: -100, locale: NS,
-        }, props => h(UnifiedPicker, { ...props, t, directory: ctx.modelDirectories.directoryFor(props.sessionId) })))
+        }, props => h(UnifiedPicker, { ...props, t, directory: ctx.modelDirectories.directoryFor(props.sessionId),
+          getDraftService: () => mediaDraftService(ctx) })))
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: 'codex-link',

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.14
+
+- Add **Attach audio or video** to the active GPT-6.3 Astra menu. Desktop users can stage an actual file upload instead of an `@path` mention. Choosing a file never submits a message.
+- Replace the generic file-reading hint with direct media input on the initial Astra request. Leave other routes unchanged.
+- Add `listen_audio` and `view_video` for the latest eligible owner upload of each kind. Replay requires the same live session and account identity, accepts no paths and is limited to one attempt per turn.
+
 ## 0.5.13
 
 - Stream media to temporary storage. Accept audio up to 100 MiB / 40 minutes and video up to 512 MiB / 20 minutes in GPT-6.3 Astra. These are local limits, not guaranteed server quotas.

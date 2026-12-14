@@ -43,16 +43,20 @@ async function runtimeImport(name) {
 const { markAgentLoopRequest, projectFilesToText, fileHandleText } = await runtimeImport('@deepseek-ai/dsh-llm')
 const routes = new Map(), routeSpecs = new Map(), effects = [], records = new Map(), flows = new Map()
 const tables = new Map(), listeners = new Map(), searchProviders = new Map(), injections = []
-let adapter
+let adapter, mediaTools
 const ctx = {
   loader: { import: runtimeImport },
   logger: { warn() {} },
   effect(fn) { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose) },
   on(name, fn) { listeners.set(name, fn) },
   get() { return undefined },
+  tools: { include(registry) { mediaTools = registry } },
   agents: { get() { return undefined }, currentInitiator() { return undefined },
     turnBoundaryOf: () => ({ openTurnStartSeq: 0, lastStepBoundary: { kind: 'start', seq: 1 } }) }, sessions: { get() { return undefined } },
-  inject(names, callback) { assert.deepEqual(names, ['web', 'settings']); injections.push(callback(this)) },
+  inject(names, callback) {
+    if (names.length === 1 && names[0] === 'tools') return callback(this)
+    assert.deepEqual(names, ['web', 'settings']); injections.push(callback(this))
+  },
   web: { registerSearchProvider(provider) { searchProviders.set(provider.id, provider); return () => searchProviders.delete(provider.id) } },
   settings: { describe() { return [] }, update() { throw new Error('Installation must not change search or fetch settings') } },
   storageDomain: { async open(spec) {
@@ -165,7 +169,7 @@ for (const [mode, effort, suffix = ''] of [['persistent', 'disabled'], ['ultra',
   syntheticMode = undefined
 }
 if (process.env.DSH_MEDIA_SMOKE === '1') {
-  for (const [ext, mode, suffix, split] of [['wav', 'high', ''], ['mp4', 'persistent', '--ctx-500k'], ['mp4', 'ultra', ''], ['wav', 'low', '', true]]) {
+  for (const [ext, mode, suffix, split] of [['ogg', 'high', ''], ['mp4', 'persistent', '--ctx-500k'], ['mp4', 'ultra', ''], ['wav', 'low', '', true]]) {
     const video = ext === 'mp4'
     const sample = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', split ? 'anullsrc=r=8000:cl=mono:d=1207' : 'sine=frequency=725:duration=1',
       ...(video ? ['-f', 'lavfi', '-i', 'color=blue:s=160x96:r=10:d=1', '-movflags', 'frag_keyframe+empty_moov'] : []),
@@ -173,7 +177,7 @@ if (process.env.DSH_MEDIA_SMOKE === '1') {
     assert.equal(sample.status, 0)
     const bytes = sample.stdout
     // FFmpeg cannot seek on stdout and leaves the two RIFF lengths at UINT32_MAX.
-    if (!video) {
+    if (ext === 'wav') {
       bytes.writeUInt32LE(bytes.length - 8, 4)
       const data = bytes.indexOf('data')
       assert.ok(data > 0)
@@ -210,6 +214,45 @@ if (process.env.DSH_MEDIA_SMOKE === '1') {
     assert.ok(!JSON.stringify(wire).includes('dsh-media:'))
     assert.ok(!JSON.stringify(chunks).includes('base64,'))
     assert.equal(user.content[1].type, 'file')
+    assert.ok(!content.some(p => p.text === ctx.llm.fileRequestText(ref)))
+    assert.ok(content.some(p => p.text?.includes('Analyze the following media directly')))
+    if (mode === 'high' || mode === 'ultra') {
+      const saved = { ...ctx.agents }
+      const agent = { id: sessionId, status: 'running', session, model: { current: () => ({ provider, model }) } }
+      const name = video ? 'view_video' : 'listen_audio', callId = 'call_synthetic'
+      const step = { kind: 'start', seq: 6 }
+      Object.assign(ctx.agents, { get: () => agent, currentInitiator: () => agent,
+        turnBoundaryOf: () => ({ openTurnStartSeq: 5, lastStepBoundary: step }) })
+      const definition = mediaTools.get(name, agent)
+      const again = { ...user, id: 'followup', source: { kind: 'user', rpcId: 'owner2' }, content: [{ type: 'text', text: 'Review again' }] }
+      const events = [
+        { type: 'user/message', data: user, surfaceOp: 'append', seq: 2 },
+        { type: 'step/start', seq: 6 }, { type: 'user/message', data: again, surfaceOp: 'append', seq: 7 },
+      ]
+      session.seq = 10; session.surface.nodes.push(7)
+      session.readEvents = async (start, end) => events.filter(e => e.seq >= start && e.seq < end)
+      const value = await definition.execute({}, { agent, callId, rootCallId: callId, name, definition,
+        signal: options.signal, toolStep: { agent, declares: d => d === definition } })
+      const receipt = { role: 'tool', id: 'receipt', toolCallId: callId, source: { kind: 'tool', callId }, content: definition.output.render({}, value) }
+      events.push({ type: 'tool/result', data: { message: receipt }, surfaceOp: 'append', seq: 10 }, { type: 'step/start', seq: 12 })
+      session.seq = 13; session.surface.nodes.push(10); step.seq = 12
+      const toolCall = { role: 'assistant', id: 'assistant-call', source: { kind: 'model', provider, model },
+        content: [{ type: 'tool-call', name, id: callId, arguments: '{}' }] }
+      const follow = markAgentLoopRequest(Object.freeze({ ...options, messages: [...messages, again, toolCall, receipt] }))
+      const next = () => adapter.stream({ ...follow, messages: projectFilesToText(follow.messages, () => '/synthetic') })
+      wire = undefined
+      const replay = await Array.fromAsync(listeners.get('llm/stream')(follow, next))
+      assert.equal(replay.find(c => c.type === 'finish')?.reason.kind, 'stop')
+      const last = wire.input.findLast(i => i.role === 'user')
+      assert.ok(last.content.some(p => p.text?.startsWith('Requested replay.')))
+      assert.equal(last.content.find(p => p.type === 'input_audio').audio_url, audio[0].audio_url)
+      assert.equal(last.content.some(p => p.type === 'input_image'), video)
+      assert.ok(!JSON.stringify(receipt).includes('base64,'))
+      wire = undefined
+      await Array.fromAsync(listeners.get('llm/stream')(follow, next))
+      assert.ok(!JSON.stringify(wire).includes('base64,'), 'one tool result must not replay twice')
+      Object.assign(ctx.agents, saved)
+    }
     // Same attachment and session after a model switch. The standard DSH handle
     // must survive intact and no cached sound or sampled frames may follow it.
     if (mode === 'high' || mode === 'ultra') {
