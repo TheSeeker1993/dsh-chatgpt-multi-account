@@ -155,6 +155,44 @@ await listeners.get('agent/created')({ source: 'resume', agent: {
 assert.equal(selection, undefined)
 const payload = Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'synthetic' } })).toString('base64url')
 records.set(`dsh-gpt-link/account-${id}`, { kind: 'grant', payload: { type: 'oauth', access: `e30.${payload}.fake`, refresh: 'fake', accountId: 'synthetic', expires: Date.now() + 3600000 } })
+// Real DSH offload listener and projection, synthetic history and mocked transport.
+{
+  const { apply } = await runtimeImport('@deepseek-ai/dsh-compaction-image-offload')
+  let projection, recover, reads = 0
+  apply({ sessions: { registerMessageProjection(p) { projection = p } }, on(name, fn) { if (name === 'agent/request-error') recover = fn } })
+  const data = Buffer.alloc(44514)
+  const events = Array.from({ length: 53 }, (_, seq) => ({ seq, type: 'user/message', data: {
+    id: `u${seq}`, role: 'user', content: [{ type: 'image', attachment: { attachmentId: `frame${seq}`, width: 256, height: 256, bytes: data.length, mediaType: 'image/png' } }],
+  } }))
+  const nodes = events.map(e => e.seq), messages = new Map(events.map(e => [e.seq, e.data]))
+  const session = { surface: { nodes }, eventAt: i => events[i], deriveEventMessage: e => messages.get(e.seq),
+    append(type, data) {
+      assert.equal(type, 'image/offload')
+      for (const [seq, value] of projection.project({ type, data }, { events, nodes, messages, baseSeq: 0 })) messages.set(seq, value)
+    } }
+  const get = ctx.get
+  ctx.get = name => name === 'attachments' ? { imageHostPath() {}, async readImageRequest(ref) { reads++; return { ...ref, data } } } : undefined
+  const signal = new AbortController().signal
+  const send = () => Array.fromAsync(adapter.stream({ provider: 'chatgpt-session', model: 'gpt-6.2-sol', sessionId: 'synthetic-session', signal,
+    messages: [...messages.values(), { role: 'user', content: [{ type: 'text', text: 'continue' }] }] }))
+  let failure
+  await assert.rejects(send(), e => { failure = e.failure; return failure?.code === 'IMAGE_OFFLOAD_REQUIRED' && failure.offloadImages === 10 })
+  assert.equal(reads, 0)
+  assert.deepEqual(await recover({ agent: { session }, failure, signal }, () => assert.fail('offload skipped')), { kind: 'retry' })
+  syntheticMode = 'image-test'; wire = undefined
+  await send()
+  assert.equal(reads, 43)
+  assert.equal(wire.input.flatMap(item => item.content ?? []).filter(p => p.type === 'input_image').length, 43)
+  assert.equal(messages.get(9).content[0].offloaded, true)
+  assert.notEqual(messages.get(10).content[0].offloaded, true)
+  // 43 retained occurrences fit by count, but only 40 fit at 512 KiB base64 each.
+  const large = Buffer.alloc(384 * 1024)
+  ctx.get = name => name === 'attachments' ? { imageHostPath() {}, async readImageRequest(ref) { return { ...ref, bytes: large.length, data: large } } } : undefined
+  wire = undefined
+  await assert.rejects(send(), e => e.failure?.code === 'IMAGE_OFFLOAD_REQUIRED' && e.failure.offloadImages === 3)
+  assert.equal(wire, undefined)
+  ctx.get = get; syntheticMode = wire = undefined
+}
 for (const [mode, effort, suffix = ''] of [['persistent', 'disabled'], ['ultra', 'xhigh'], ['persistent', 'disabled', '--ctx-872k'], ['ultra', 'xhigh', '--ctx-500k'], ['high', 'high', '--ctx-872k']]) {
   syntheticMode = mode
   wire = undefined

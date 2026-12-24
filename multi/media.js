@@ -3,6 +3,7 @@ import { MAX_AUDIO_BYTES, MAX_VIDEO_BYTES, MAX_SECONDS, MAX_FRAMES, convertMedia
 
 const ASTRA = 'gpt-6.3-astra'
 const CODEX = 'openai-codex'
+export const imageBudget = Object.freeze({ maxRequestImages: 50, maxRequestImageBytes: 20 * 1024 * 1024, imageOffloadCountQuantum: 10 })
 // Responses counts the sum of *decoded* 24 kHz mono PCM16 samples, regardless
 // of the uploaded bitrate. Reserve a margin for container/decoder rounding.
 const combinedFits = seconds => Math.ceil((seconds + 1) * 24000) * 2 <= 64 * 1024 * 1024
@@ -69,6 +70,14 @@ export function installMedia(ctx, isAgentLoopRequest, baseModel, convert = conve
     return (async function* () {
       pending.set(user.source, entry)
       try { yield* stream }
+      catch (error) {
+        // A pre-transport offload must not consume a one-shot tool receipt.
+        if (grant && !options.signal.aborted && error?.failure?.code === 'IMAGE_OFFLOAD_REQUIRED' &&
+          Number.isSafeInteger(error.failure.offloadImages) && error.failure.offloadImages > 0) {
+          replay.deferOffload(session, grant, step)
+        }
+        throw error
+      }
       finally { if (pending.get(user.source) === entry) pending.delete(user.source) }
     })()
   }, { global: true, prepend: true })
@@ -178,18 +187,30 @@ function withMedia(body, { marker, media, replayed, part }) {
       return parts
     }) : blocks
     for (const part of content) {
-      if (part.type === 'input_image') { count++; imageBytes += part.image_url?.length ?? 0 }
+      if (part.type === 'input_image') {
+        count++
+        // Same representation as PiAiAdapter: base64, not the data URL header.
+        const url = part.image_url ?? ''
+        imageBytes += url.length - (/^data:image\/[\w.+-]+;base64,/.exec(url)?.[0].length ?? 0)
+      }
       if (part.type === 'input_audio') audioBytes += part.audio_url?.length ?? 0
     }
     return content === blocks ? item : { ...item, content }
   })
   if (found !== 1 || body.model !== ASTRA) invalid()
-  if (count > 50 || imageBytes > 20 * 1024 * 1024 || audioBytes > 50 * 1024 * 1024) limit()
+  if (count > imageBudget.maxRequestImages || imageBytes > imageBudget.maxRequestImageBytes || audioBytes > 50 * 1024 * 1024) limit()
   return { ...body, input }
 }
 
 export function mediaProfiles(profiles, attachment) {
   const profile = profiles.get(CODEX), native = profile.piProvider
+  // Frames enter the payload after PiAiAdapter's history check. Reserve their
+  // exact cost now so only ordinary history is eligible for DSH offload.
+  const frames = attachment.media.frames ?? []
+  const maxRequestImages = (profile.maxRequestImages ?? imageBudget.maxRequestImages) - frames.length
+  const maxRequestImageBytes = (profile.maxRequestImageBytes ?? imageBudget.maxRequestImageBytes) -
+    frames.reduce((sum, frame) => sum + 4 * Math.ceil(frame.jpeg.length / 3), 0)
+  if (maxRequestImages < 1 || maxRequestImageBytes < 4 * (profile.requestImageBudgetCount ?? 20)) limit()
   const piProvider = Object.freeze({ ...native,
     streamSimple(model, context, options = {}) {
       if (model.id !== ASTRA || model.api !== 'openai-codex-responses' || model.baseUrl !== 'https://chatgpt.com/backend-api') invalid()
@@ -200,5 +221,5 @@ export function mediaProfiles(profiles, attachment) {
       })
     },
   })
-  return new Map(profiles).set(CODEX, Object.freeze({ ...profile, piProvider }))
+  return new Map(profiles).set(CODEX, Object.freeze({ ...profile, maxRequestImages, maxRequestImageBytes, piProvider }))
 }

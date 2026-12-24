@@ -12,7 +12,7 @@ function fixture({ fail = false, checkMode, now } = {}) {
     providerRetryPolicy: () => ({}),
   }
   const adapter = createRoutingAdapter({
-    LlmAdapter: class {}, metadataAdapter, checkMode, now,
+    LlmAdapter: class {}, LlmError: { fromFailure: failure => Object.assign(new Error(failure.message), { failure }) }, metadataAdapter, checkMode, now,
     makeAccountAdapter: (store, variant) => ({
       prepareCall: async (_p, model) => ({
         stream: async function* (options) {
@@ -36,6 +36,20 @@ function fixture({ fail = false, checkMode, now } = {}) {
 }
 const request = id => Object.freeze({ provider: SESSION_PROVIDER, model: 'model', sessionId: id,
   messages: Object.freeze([{ role: 'assistant', source: Object.freeze({ kind: 'model', provider: SESSION_PROVIDER, model: 'model', replayState: { version: 1 } }), content: [] }]) })
+
+test('count retained user and tool occurrences before dispatch and release the lease on offload', async () => {
+  const { adapter, events } = fixture()
+  const image = Object.freeze({ type: 'image', attachment: { attachmentId: 'same' } })
+  const send = n => Array.fromAsync(adapter.stream({ ...request('s1'), messages: [
+    { role: 'user', content: [{ ...image, offloaded: true }, image] }, { role: 'tool', content: Array(n - 1).fill(image) },
+  ] }))
+  for (const [n, expected] of [[51, 10], [53, 10], [60, 10], [61, 20], [120, 70]]) {
+    await assert.rejects(send(n), e => e.failure.code === 'IMAGE_OFFLOAD_REQUIRED' && e.failure.offloadImages === expected)
+    assert.deepEqual(events.splice(0), ['acquire:s1:a', 'release:s1:a'])
+  }
+  await send(50)
+  assert.equal(events.length, 3)
+})
 
 test('parallel sessions use separate stores and preserve durable request', async () => {
   const { adapter, events } = fixture()

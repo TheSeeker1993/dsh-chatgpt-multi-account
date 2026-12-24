@@ -27,8 +27,20 @@ function fixture() {
     model, signal: new AbortController().signal, ...patch })
   const take = (patch = {}) => { step.seq = 13; return replay.take(session, { messages: [tool], model, ...patch }, step, turn) }
   const resolve = (grant, identity = 'first') => replay.resolve(session, grant, step, identity)
-  return { remember, authorize, take, resolve, block, accounts, session, ctx, receipt, tool, upload, events }
+  return { remember, authorize, take, resolve, block, accounts, session, ctx, receipt, tool, upload, events,
+    defer: grant => replay.deferOffload(session, grant, step) }
 }
+
+test('one deferred replay requires a new durable image offload in the same step and the original issuer', async () => {
+  const f = fixture(); f.remember(); await f.authorize(); f.defer(f.take())
+  const retry = f.take()
+  assert.equal(await f.resolve(retry), undefined)
+  f.events.push({ type: 'image/offload', seq: f.session.seq++ })
+  assert.equal(await f.resolve(retry, 'another'), undefined)
+  assert.equal(await f.resolve(retry), f.block)
+  f.defer(retry)
+  assert.equal(f.take(), undefined)
+})
 
 test('only an acknowledged upload in this live session can be replayed by the same issuer', async () => {
   const f = fixture()

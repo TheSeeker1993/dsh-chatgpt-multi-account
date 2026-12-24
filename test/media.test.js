@@ -126,6 +126,17 @@ test('media cancellation, unload and step changes prevent dispatch and free the 
   }
 })
 
+test('video reserves count and padded base64 bytes for the native history check without leaking into other requests', () => {
+  const profile = Object.freeze({ piProvider: {}, maxRequestImages: 50, maxRequestImageBytes: 20971520 })
+  const base = new Map([['openai-codex', profile]])
+  const frames = Array(20).fill({ jpeg: Buffer.alloc(7) })
+  const scoped = mediaProfiles(base, { media: { frames } }).get('openai-codex')
+  assert.equal(scoped.maxRequestImages, 30)
+  assert.equal(scoped.maxRequestImageBytes, 20971520 - 240)
+  assert.equal(base.get('openai-codex').maxRequestImages, 50)
+  assert.equal(mediaProfiles(base, { media: {} }).get('openai-codex').maxRequestImageBytes, 20971520)
+})
+
 test('Codex media hook preserves other user messages, input order and upstream hooks; no video_read', async () => {
   const marker = 'random'
   const native = { streamSimple: (_, body, options) => options.onPayload(body) }

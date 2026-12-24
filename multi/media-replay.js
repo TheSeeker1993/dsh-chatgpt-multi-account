@@ -44,10 +44,18 @@ export function createMediaReplay(ctx, accounts) {
     return { ...grant, result }
   }
 
+  function deferOffload(session, grant, step) {
+    if (grants.has(session) || grant.retry || !visible(session, grant.upload.seq)) return
+    const { result, ...receipt } = grant
+    grants.set(session, { ...receipt, retry: { step: step.seq, seq: session.seq, resultId: result.id } })
+  }
+
   async function resolve(session, grant, step, identity) {
     const { upload, kind, result } = grant
     if (!identity || identity !== upload.identity || !visible(session, upload.seq) || uploads.get(session)?.get(kind) !== upload) return
     const events = await session.readEvents(grant.step, session.seq)
+    if (grant.retry && (step.seq !== grant.retry.step || result.id !== grant.retry.resultId ||
+      !events.some(e => e.seq >= grant.retry.seq && e.type === 'image/offload'))) return
     const starts = events.filter(e => e.type === 'step/start')
     if (starts.length !== 2 || starts[0].seq !== grant.step || starts[1].seq !== step.seq ||
       events.some(e => e.seq > step.seq && e.type === 'user/message' && ['user', 'retry'].includes(e.data.source?.kind))) return
@@ -60,5 +68,5 @@ export function createMediaReplay(ctx, accounts) {
       !event.data.source.rpcId) return
     return event.data.content.find(b => b.type === 'file' && b.attachment.attachmentId === upload.attachmentId)
   }
-  return { remember, authorize, take, resolve }
+  return { remember, authorize, take, resolve, deferOffload }
 }

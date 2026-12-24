@@ -1,5 +1,5 @@
 import { modeProfiles } from './codex-modes.js'
-import { installMedia, mediaProfiles } from './media.js'
+import { imageBudget, installMedia, mediaProfiles } from './media.js'
 import { createMediaReplay } from './media-replay.js'
 import { installMediaTools } from './media-tools.js'
 import { contextRoutes, contextDescriptor, contextProfiles } from './context-windows.js'
@@ -95,9 +95,7 @@ export function commonProfiles(nativeProvider, resolveRetryPolicy, registered = 
     piProvider: provider,
     reasoning: 'low',
     streamIdleTimeoutMs: 120000,
-    maxRequestImageBytes: 20971520,
-    maxRequestImages: 50,
-    imageOffloadCountQuantum: 10,
+    ...imageBudget,
     // PiAiAdapter receives a resolved profile, bypassing DSH's config defaults.
     requestImageBudgetCount: 20,
     maxImageBytes: 1048576,
@@ -122,7 +120,7 @@ const DAY = 86400000
 const deadlineFailure = () => failure('REASONING_DEADLINE_EXCEEDED', 'Persistent: истёк срок в 24 часа. Упростите задачу или добавьте контекст.')
 
 /** Dependency injection keeps routing/lease behavior testable without importing the Host runtime. */
-export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry, checkMode, prepareMedia, now = Date.now }, accounts) {
+export function createRoutingAdapter({ LlmAdapter, LlmError, metadataAdapter, makeAccountAdapter, registry, checkMode, prepareMedia, now = Date.now }, accounts) {
   const delegates = new Map()
   // Same user turn across tool calls and retries. No history or account data goes to disk.
   const deadlines = new Map()
@@ -182,6 +180,21 @@ export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountA
         const route = contexts.get(options.model)
         if (route) request.model = route.model
         else if (options.model?.includes('--ctx-')) throw failure('UNKNOWN_MODEL', 'Unknown context window')
+        // Signal before PiAiAdapter reads all images in parallel. DSH owns the
+        // durable projection and retry; never trim messages or retry here.
+        if (typeof LlmError?.fromFailure === 'function') {
+          let count = 0
+          for (const message of request.messages) {
+            if (message.role !== 'user' && message.role !== 'tool') continue
+            for (const block of message.content ?? []) if (block.type === 'image' && block.offloaded !== true) count++
+          }
+          const { maxRequestImages, imageOffloadCountQuantum: quantum } = imageBudget
+          if (count > maxRequestImages) {
+            const offloadImages = Math.ceil((count - maxRequestImages) / quantum) * quantum
+            throw LlmError.fromFailure({ code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages,
+              message: `ChatGPT: ${count}/${maxRequestImages} изображений. DSH требуется выгрузить ${offloadImages} старых изображений. Если повтор не произошёл, проверьте поддержку IMAGE_OFFLOAD_REQUIRED в туннеле и DSH.` })
+          }
+        }
         const mode = options.reasoningEffort
         const special = mode === 'persistent' || mode === 'ultra'
         const gated = special || (mode === 'max' && request.model !== 'gpt-6.3-astra')
@@ -240,7 +253,7 @@ export function createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountA
 
 /** Install a separate route; the existing openai-codex adapter and its grant remain untouched. */
 export async function installRouting(ctx, accounts, registry, refreshForDispatch) {
-  const [{ LlmAdapter, resolveRetryPolicy, resolveImageAttachmentAccess, isAgentLoopRequest }, { PiAiAdapter }, { openaiCodexProvider }] = await Promise.all([
+  const [{ LlmAdapter, LlmError, resolveRetryPolicy, resolveImageAttachmentAccess, isAgentLoopRequest }, { PiAiAdapter }, { openaiCodexProvider }] = await Promise.all([
     ctx.loader.import('@deepseek-ai/dsh-llm'),
     ctx.loader.import('@deepseek-ai/dsh-llm-pi-ai'),
     ctx.loader.import('@earendil-works/pi-ai/providers/openai-codex'),
@@ -281,6 +294,6 @@ export async function installRouting(ctx, accounts, registry, refreshForDispatch
   const replay = createMediaReplay(ctx, accounts)
   const prepareMedia = installMedia(ctx, isAgentLoopRequest, contexts.base, undefined, replay)
   if (prepareMedia) ctx.inject(['tools'], child => installMediaTools(child, replay.authorize))
-  const adapter = createRoutingAdapter({ LlmAdapter, metadataAdapter, makeAccountAdapter, registry, checkMode, prepareMedia }, accounts)
+  const adapter = createRoutingAdapter({ LlmAdapter, LlmError, metadataAdapter, makeAccountAdapter, registry, checkMode, prepareMedia }, accounts)
   return ctx.llm.registerAdapter([SESSION_PROVIDER], adapter)
 }

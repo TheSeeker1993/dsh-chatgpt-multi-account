@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.17
+
+- Signal `IMAGE_OFFLOAD_REQUIRED` before loading more than 50 retained image occurrences. DSH can offload the oldest images and retry; tunnels must preserve the structured failure and `offloadImages` count.
+- Reserve Astra video frames in the count and Base64 budget before checking history. Allow a deferred media replay after a recorded image offload in the same step.
+- Verified the 53-to-43 image recovery path on DSH 0.3.0-rc.5 with a mock transport. The local limits remain 50 images and 20 MiB Base64.
+
 ## 0.5.16
 
 - New ordinary chats honor saved account, model and reasoning settings. With no override or after clearing it, start with the first connected account, GPT-6.2 Sol and medium reasoning. Existing bindings and unavailable explicit defaults are never switched to another account.
