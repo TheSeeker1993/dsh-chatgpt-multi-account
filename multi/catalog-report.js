@@ -69,7 +69,9 @@ async function boundedJson(response, signal) {
   }
 }
 
-export function createCatalogReporter({ accounts, registry, nativeIds = [], fetch: http = globalThis.fetch, now = Date.now, timeoutMs = 15000, omitDuplicates = false }) {
+export const transientCatalogError = code => code === 'CATALOG_NETWORK' || code === 'CATALOG_TIMEOUT'
+
+export function createCatalogReporter({ accounts, registry, nativeIds = [], fetch: http = globalThis.fetch, now = Date.now, timeoutMs = 15000, omitDuplicates = false, dispatch = false }) {
   const active = new Map(), recent = new Map(), controllers = new Set()
   const ids = new Set(nativeIds)
   let stopped = false
@@ -78,7 +80,7 @@ export function createCatalogReporter({ accounts, registry, nativeIds = [], fetc
     const controller = new AbortController()
     controllers.add(controller)
     const timer = setTimeout(() => controller.abort(), timeoutMs)
-    let lease
+    let lease, transport = false
     try {
       if (stopped) fail('CATALOG_STOPPED')
       lease = await accounts.acquireAccount('catalog-report-' + randomUUID(), id)
@@ -86,6 +88,8 @@ export function createCatalogReporter({ accounts, registry, nativeIds = [], fetc
       const grant = grantOf(await accounts.recordStore(id).readRecord())
       if (!grant) fail('CATALOG_SIGNED_OUT')
       if (isExpired(grant, now())) fail('CATALOG_TOKEN_EXPIRED')
+      controller.signal.throwIfAborted()
+      transport = true
       const response = await http(CATALOG_REPORT_URL, { method: 'GET', redirect: 'error', cache: 'no-store', signal: controller.signal,
         headers: { accept: 'application/json', authorization: `Bearer ${grant.access}`, 'chatgpt-account-id': grant.accountId } })
       controller.signal.throwIfAborted()
@@ -105,6 +109,7 @@ export function createCatalogReporter({ accounts, registry, nativeIds = [], fetc
       }
       const payload = await boundedJson(response, controller.signal)
       controller.signal.throwIfAborted()
+      transport = false
       const current = grantOf(await accounts.recordStore(id).readRecord())
       controller.signal.throwIfAborted()
       if (!current || current.accountId !== grant.accountId) fail('CATALOG_ACCOUNT_CHANGED')
@@ -116,8 +121,10 @@ export function createCatalogReporter({ accounts, registry, nativeIds = [], fetc
       recent.set(id, { report, identity, until: now() + 10000 })
       return report
     } catch (error) {
-      const code = stopped ? 'CATALOG_STOPPED' : controller.signal.aborted ? 'CATALOG_TIMEOUT' : SAFE_ERRORS.has(error?.code) ? error.code : 'CATALOG_NETWORK'
-      return empty(code)
+      if (stopped) return empty('CATALOG_STOPPED')
+      if (dispatch && !transport) return empty(SAFE_ERRORS.has(error?.code) && !transientCatalogError(error.code) ? error.code : 'CATALOG_CHECK_FAILED')
+      if (controller.signal.aborted) return empty('CATALOG_TIMEOUT')
+      return empty(SAFE_ERRORS.has(error?.code) ? error.code : 'CATALOG_NETWORK')
     } finally { clearTimeout(timer); controllers.delete(controller); await lease?.release() }
   }
   return {
@@ -143,7 +150,9 @@ export function createCatalogReporter({ accounts, registry, nativeIds = [], fetc
       }
       const work = run(id).then(report => {
         // A small anti-double-click cache only; reports are not model availability decisions.
-        if (!stopped && report.error && report.error !== 'CATALOG_THROTTLED') recent.set(id, { report, until: now() + 10000 })
+        if (!stopped && report.error && report.error !== 'CATALOG_THROTTLED' && !(dispatch && transientCatalogError(report.error))) {
+          recent.set(id, { report, until: now() + 10000 })
+        }
         return structuredClone(report)
       }).finally(() => active.delete(id))
       active.set(id, work)

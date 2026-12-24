@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.18
+
+- Retry the pre-generation catalog GET once after 500 ms on network failure or timeout, without caching those errors for the next dispatch. Recheck account identity before retrying.
+- Report persistent failures as `DISCOVERY_FAILED` with actionable text on supported DSH versions. Never retry generation, authorization denials or rate limits through this path.
+
 ## 0.5.17
 
 - Signal `IMAGE_OFFLOAD_REQUIRED` before loading more than 50 retained image occurrences. DSH can offload the oldest images and retry; tunnels must preserve the structured failure and `offloadImages` count.

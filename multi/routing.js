@@ -289,7 +289,7 @@ export async function installRouting(ctx, accounts, registry, refreshForDispatch
     delete: async () => { throw failure('NO_CREDENTIAL_STORE', 'Catalog does not authenticate') },
   })
   const { createModeAccess } = await import('./mode-access.js')
-  const checkMode = createModeAccess(accounts, { refreshForDispatch })
+  const checkMode = createModeAccess(accounts, { refreshForDispatch, LlmError })
   ctx.effect(() => () => checkMode.dispose(), 'dsh-gpt-link: reasoning catalog')
   const replay = createMediaReplay(ctx, accounts)
   const prepareMedia = installMedia(ctx, isAgentLoopRequest, contexts.base, undefined, replay)
