@@ -104,8 +104,41 @@ test('pending authorization blocks inference and running bound sessions protect 
   await f.accounts.select('s-a', a)
   f.accounts.authorizing.add(a)
   await assert.rejects(f.accounts.acquireSession('s-a'), { code: 'LOGIN_IN_PROGRESS' })
+  await assert.rejects(f.accounts.remove(a), { code: 'LOGIN_IN_PROGRESS' })
   f.accounts.authorizing.delete(a)
   f.busy(true)
   await assert.rejects(f.accounts.remove(a), { code: 'ACCOUNT_BUSY' })
   assert.throws(() => f.accounts.assertIdle(a), { code: 'ACCOUNT_BUSY' })
+})
+
+test('a slow DSH delete reserves only the affected account and a failed delete remains recoverable', async () => {
+  const f = fixture(), a = await signed(f, 'A'), b = await signed(f, 'B')
+  const started = Promise.withResolvers(), delayed = Promise.withResolvers()
+  f.credentials.deleteRecord = async () => { started.resolve(); await delayed.promise }
+  const removal = f.accounts.remove(a)
+  await started.promise
+  await assert.rejects(f.accounts.acquireAccount('reserved', a), { code: 'ACCOUNT_NOT_FOUND' })
+  const lease = await f.accounts.acquireAccount('usable', b); lease.release()
+  delayed.reject(Error('private path'))
+  await assert.rejects(removal, { code: 'CREDENTIAL_DELETE_FAILED' })
+  assert.equal(f.accounts.assertAccount(a), a)
+})
+
+test('one stalled credential description leaves settings metadata and other rows accessible', async () => {
+  const f = fixture(), a = await signed(f, 'A'), b = await signed(f, 'B')
+  f.accounts.readTimeoutMs = 10
+  f.credentials.describeRecord = async key => key === f.accounts.key(a) ? new Promise(() => {}) : { configured: true }
+  const view = await f.accounts.snapshot()
+  assert.equal(view.accounts[0].credentialError, true); assert.equal(view.accounts[0].label, 'A')
+  assert.equal(view.accounts[1].id, b); assert.equal(view.accounts[1].configured, true)
+  await f.accounts.remove(a)
+})
+
+test('an aborted queued login cannot persist late', async () => {
+  const f = fixture(), a = await signed(f, 'A')
+  const controller = new AbortController()
+  const login = f.accounts.credentialStore(a).modify('openai-codex', async () => assert.fail('cancelled login'), { signal: controller.signal })
+  controller.abort()
+  await assert.rejects(login, { name: 'AbortError' })
+  assert.equal(f.records.get(f.accounts.key(a)).payload.accountId, 'A')
 })

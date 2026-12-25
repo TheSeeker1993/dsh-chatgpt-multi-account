@@ -10,6 +10,7 @@ function fixture() {
     sessions: { get: id => bindings.get(id), put: async (id, value) => bindings.set(id, value), delete: async id => bindings.delete(id) },
     exclusive: async fn => fn(), assertAccount: id => assert.equal(id, 'a'), key: id => `synthetic/${id}`,
     credentials: { describeRecord: async key => { descriptions.push(key); return { configured: true } } },
+    recordStore: id => ({ describeRecord: () => accounts.credentials.describeRecord(accounts.key(id)) }),
     authorizing: new Set(), isAuthorizing: () => false,
   }
   return { agent, accounts, bindings, selections, descriptions, defaults: { snapshot: async () => ({ ...choice }) } }

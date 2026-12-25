@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.19
+
+- Keep account settings responsive when several OAuth grants expire together. Give sign-in and removal priority over queued quota checks without interrupting an active token rotation.
+- Refresh active grants five minutes before expiry. Share refresh protection across quota, inference and search, and retry transient failures with increasing delays and `Retry-After` support.
+- Distinguish saved credentials, verified access, temporary failures and required sign-in. Add a manual check, countdown and safe diagnostic copy without account identifiers or tokens.
+
 ## 0.5.18
 
 - Retry the pre-generation catalog GET once after 500 ms on network failure or timeout, without caching those errors for the next dispatch. Recheck account identity before retrying.

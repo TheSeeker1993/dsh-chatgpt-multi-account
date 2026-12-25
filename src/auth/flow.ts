@@ -136,8 +136,9 @@ function issuerPage(url: string | undefined): url is string {
 }
 
 function errorCode(error: unknown): string {
+  if ((error as Error)?.message === 'Credential store modify failed for openai-codex') return 'CREDENTIAL_WRITE_FAILED'
   const code = (error as { code?: unknown } | null)?.code
-  if (typeof code === 'string' && /^[A-Z_]{1,40}$/.test(code)) return code
+  if (typeof code === 'string' && ['NO_FLOW', 'UNKNOWN_METHOD', 'ALREADY_IN_FLIGHT', 'NOT_COMMITTED', 'CREDENTIAL_WRITE_FAILED'].includes(code)) return code
   return 'login-failed'
 }
 
@@ -181,16 +182,17 @@ export class CodexLogin {
 
   async status(): Promise<LoginView> {
     const entry = this.entry()
-    let configured = false
-    try {
-      configured = (await this.options.credentials.describeRecord(PI_AI_RECORD_KEY)).configured
-    } catch {
-      configured = false
-    }
     const inFlight = this.running || entry?.inFlight === true
+    let configured = false
+    let readFailed = false
+    try {
+      if (!inFlight) configured = (await this.options.credentials.describeRecord(PI_AI_RECORD_KEY)).configured
+    } catch {
+      readFailed = true
+    }
     const status: LoginStatus = inFlight
       ? 'pending'
-      : configured
+      : readFailed ? 'failed' : configured
         ? 'signed-in'
         : this.outcome === 'cancelled'
           ? 'cancelled'
@@ -213,7 +215,8 @@ export class CodexLogin {
         : null,
       // A sign-out that could not delete the record leaves the person signed in; the view
       // says so instead of looking like nothing happened.
-      code: status === 'failed' || (status === 'signed-in' && this.signOutFailed) ? this.code : null,
+      code: !inFlight && readFailed ? 'CREDENTIAL_READ_FAILED'
+        : status === 'failed' || (status === 'signed-in' && (this.signOutFailed || this.outcome === 'failed')) ? this.code : null,
       revoked: status === 'signed-out' || (status === 'signed-in' && this.signOutFailed) ? this.revoked : null,
     }
   }

@@ -16,12 +16,17 @@ const cleanLabel = label => {
  * No token is ever copied from the legacy record. Its refresh lock remains the same.
  */
 export class Accounts {
-  constructor({ domain, credentials, isSessionBusy = () => false, parentSession = () => undefined, isAuthorizing = () => false }) {
+  constructor({ domain, credentials, isSessionBusy = () => false, parentSession = () => undefined, isAuthorizing = () => false,
+    isRefreshing = () => false, requestCredentials, readTimeoutMs = 5000 }) {
     this.domain = domain
     this.credentials = credentials
     this.isSessionBusy = isSessionBusy
     this.parentSession = parentSession
     this.isAuthorizing = isAuthorizing
+    this.isRefreshing = isRefreshing
+    this.requestCredentials = requestCredentials
+    this.readTimeoutMs = readTimeoutMs
+    this.deletions = new Set()
     this.accounts = domain.table('accounts')
     this.sessions = domain.table('sessions')
     this.activeAccounts = new Map()
@@ -36,8 +41,19 @@ export class Accounts {
     this.tail = result.catch(() => {})
     return result
   }
+  // Only immutable reads may time out. Abandoning a write would allow a late
+  // rotation to overwrite a new login or recreate a removed credential.
+  async readCredential(method, key) {
+    let timer
+    try {
+      return await Promise.race([this.credentials[method](key), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new AccountError('CREDENTIAL_READ_FAILED')), this.readTimeoutMs)
+      })])
+    } catch { fail('CREDENTIAL_READ_FAILED') }
+    finally { clearTimeout(timer) }
+  }
   async initialize() {
-    if ((await this.credentials.describeRecord(LEGACY_KEY)).configured && !this.accounts.get('legacy')) {
+    if (!this.accounts.get('legacy') && (await this.readCredential('describeRecord', LEGACY_KEY)).configured) {
       await this.accounts.put('legacy', { label: 'ChatGPT · текущий аккаунт', createdAt: Date.now() })
     }
   }
@@ -49,8 +65,8 @@ export class Accounts {
     this.assertAccount(id)
     const key = accountKey(id)
     return {
-      readRecord: async () => { this.assertAccount(id); return this.credentials.readRecord(key) },
-      describeRecord: async () => { this.assertAccount(id); return this.credentials.describeRecord(key) },
+      readRecord: async () => { this.assertAccount(id); return this.readCredential('readRecord', key) },
+      describeRecord: async () => { this.assertAccount(id); return this.readCredential('describeRecord', key) },
       deleteRecord: async () => { this.assertAccount(id); return this.credentials.deleteRecord(key) },
     }
   }
@@ -59,12 +75,15 @@ export class Accounts {
     const key = accountKey(id)
     const check = provider => { if (provider !== 'openai-codex') fail('INVALID_PROVIDER'); this.assertAccount(id) }
     return {
-      read: async provider => { check(provider); return (await this.credentials.readRecord(key))?.payload },
-      list: async () => { this.assertAccount(id); return (await this.credentials.describeRecord(key)).configured ? [{ providerId: 'openai-codex', type: 'oauth' }] : [] },
-      modify: async (provider, mutate) => {
+      read: async provider => { check(provider); return (await this.readCredential('readRecord', key))?.payload },
+      list: async () => { this.assertAccount(id); return (await this.readCredential('describeRecord', key)).configured ? [{ providerId: 'openai-codex', type: 'oauth' }] : [] },
+      modify: async (provider, mutate, options) => {
         check(provider)
         const stored = await this.credentials.modifyRecord(key, async current => {
           check(provider)
+          // A cancelled login queued behind a different write must not commit
+          // later. Once mutate starts, preserve the issuer's rotated grant.
+          options?.signal?.throwIfAborted()
           const next = await mutate(current?.payload)
           check(provider)
           return next === undefined ? undefined : { kind: 'grant', payload: JSON.parse(JSON.stringify(next)) }
@@ -76,9 +95,11 @@ export class Accounts {
   }
   async snapshot(sessionId) {
     if (sessionId !== undefined && !validSession(sessionId)) fail('INVALID_SESSION')
-    const accounts = await Promise.all([...this.accounts.entries()].filter(([id]) => !this.removing.has(id)).map(async ([id, meta]) => ({
-      id, label: meta.label, createdAt: meta.createdAt, configured: (await this.credentials.describeRecord(accountKey(id))).configured,
-    })))
+    const accounts = await Promise.all([...this.accounts.entries()].filter(([id]) => !this.removing.has(id)).map(async ([id, meta]) => {
+      const row = { id, label: meta.label, createdAt: meta.createdAt }
+      try { return { ...row, configured: (await this.readCredential('describeRecord', accountKey(id))).configured } }
+      catch { return { ...row, configured: false, credentialError: true } }
+    }))
     return { accounts, sessionAccountId: sessionId === undefined ? null : this.sessions.get(sessionId)?.accountId ?? null }
   }
   async create(label) {
@@ -99,7 +120,7 @@ export class Accounts {
       if (!validSession(sessionId)) fail('INVALID_SESSION')
       this.assertAccount(id)
       if (this.activeSessions.get(sessionId) || await this.isSessionBusy(sessionId)) fail('SESSION_BUSY')
-      if (!(await this.credentials.describeRecord(accountKey(id))).configured) fail('ACCOUNT_SIGNED_OUT')
+      if (!(await this.readCredential('describeRecord', accountKey(id))).configured) fail('ACCOUNT_SIGNED_OUT')
       await this.sessions.put(sessionId, { accountId: id })
     })
   }
@@ -121,7 +142,7 @@ export class Accounts {
     }
     if (!id) fail('SESSION_ACCOUNT_REQUIRED')
     this.assertAccount(id)
-    if (!(await this.credentials.describeRecord(accountKey(id))).configured) fail('ACCOUNT_SIGNED_OUT')
+    if (!(await this.readCredential('describeRecord', accountKey(id))).configured) fail('ACCOUNT_SIGNED_OUT')
     return id
   }
   async acquireSession(sessionId) {
@@ -140,7 +161,7 @@ export class Accounts {
   // Call only inside the shared exclusive gate.
   async reserveAccount(sessionId, accountId) {
     if (this.authorizing.has(accountId) || this.isAuthorizing(accountId)) fail('LOGIN_IN_PROGRESS')
-    const record = await this.credentials.readRecord(accountKey(accountId))
+    const record = await this.readCredential('readRecord', accountKey(accountId))
     const issuerAccount = record?.payload?.accountId
     if (typeof issuerAccount !== 'string' || !issuerAccount) fail('ACCOUNT_SIGNED_OUT')
     // A re-login can choose another issuer account under the same display label.
@@ -158,25 +179,32 @@ export class Accounts {
   }
   assertIdle(id) {
     this.assertAccount(id)
-    if (this.activeAccounts.get(id)) fail('ACCOUNT_BUSY')
+    if (this.authorizing.has(id) || this.isAuthorizing(id)) fail('LOGIN_IN_PROGRESS')
+    if (this.activeAccounts.get(id) || this.isRefreshing(id)) fail('ACCOUNT_BUSY')
     for (const [sessionId, binding] of this.sessions.entries()) {
       if (binding.accountId === id && this.isSessionBusy(sessionId)) fail('ACCOUNT_BUSY')
     }
   }
-  async remove(id, cancel = async () => {}) {
-    return this.exclusive(async () => {
+  async remove(id, dispose = async () => {}) {
+    // Reserve under the same gate as dispatch. DSH serializes *all* credential
+    // writes; do not hold our global gate while waiting for its document lock.
+    const { deletion } = await this.exclusive(() => {
       this.assertIdle(id)
       // Existing legacy authorization remains managed by the original panel.
       if (id === 'legacy') fail('LEGACY_ACCOUNT_PROTECTED')
       this.removing.add(id)
-      try {
-        await cancel()
-        await this.credentials.deleteRecord(accountKey(id))
+      const deletion = Promise.resolve().then(async () => {
+        try { await this.credentials.deleteRecord(accountKey(id)) }
+        catch { fail('CREDENTIAL_DELETE_FAILED') }
+        await dispose()
         // Preserve bindings: an absent account fails closed, never chooses another.
         await this.accounts.delete(id)
-      } finally { this.removing.delete(id) }
+      }).finally(() => { this.removing.delete(id); this.deletions.delete(deletion) })
+      this.deletions.add(deletion)
+      return { deletion }
     })
+    return deletion
   }
   key(id) { this.assertAccount(id); return accountKey(id) }
-  async close() { this.closed = true; await this.tail; await this.domain.close() }
+  async close() { this.closed = true; await this.tail; await Promise.allSettled([...this.deletions]); await this.domain.close() }
 }

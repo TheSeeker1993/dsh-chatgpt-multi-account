@@ -1,5 +1,13 @@
 const BACKOFF_MS = [250, 500, 1000]
 
+/** HTTP delay-seconds or HTTP-date. Never pass an overflowing delay to setTimeout. */
+export function retryAfterMs(value: unknown, now = Date.now()): number {
+  if (typeof value !== 'string' || value.length > 128) return 0
+  const text = value.trim()
+  const ms = /^\d+$/.test(text) ? Number(text) * 1000 : /GMT$/i.test(text) ? Date.parse(text) - now : 0
+  return Number.isFinite(ms) ? Math.min(2_147_483_647, Math.max(0, ms)) : 0
+}
+
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {

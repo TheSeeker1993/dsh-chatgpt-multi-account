@@ -15,14 +15,16 @@ export async function installMultiAccount(ctx, config) {
     sessions: domainTable(z.object({ accountId: z.string().min(1) })),
   } })
   const domain = await ctx.storageDomain.open(spec)
+  let services
   const accounts = new Accounts({ domain, credentials: ctx.credentials,
+    requestCredentials: id => services.entry(id).quota.credentials,
+    isRefreshing: id => services?.isRefreshing(id),
     isSessionBusy: sessionId => ctx.agents.get(sessionId)?.status === 'running',
     isAuthorizing: id => ctx.authorization.describe(accounts.key(id))?.inFlight === true,
     parentSession: sessionId => {
       const header = ctx.sessions.get(sessionId)?.header
       return header?.origin === 'subagent' ? header.parentSession : undefined
     } })
-  let services
   ctx.effect(() => () => { services?.dispose(); return accounts.close() }, 'dsh-gpt-link: accounts')
   await accounts.initialize()
   services = await createAccountServices(ctx, accounts, config.cacheTtlMs)
@@ -42,7 +44,7 @@ export async function installMultiAccount(ctx, config) {
           const result = await handle(request.method, url.searchParams, body)
           return Response.json(result, { headers: HEADERS })
         } catch (error) {
-          const code = error instanceof AccountError ? error.code : typeof error?.code === 'string' && /^[A-Z_]{1,60}$/.test(error.code) ? error.code : 'REQUEST_FAILED'
+          const code = error instanceof AccountError ? error.code : error?.code === 'LOGIN_IN_PROGRESS' ? 'LOGIN_IN_PROGRESS' : 'REQUEST_FAILED'
           // Raw errors can include OAuth secrets; only bounded codes leave the Host.
           return Response.json({ error: code }, { status: code.includes('BUSY') || code === 'LOGIN_IN_PROGRESS' ? 409 : 400, headers: HEADERS })
         }

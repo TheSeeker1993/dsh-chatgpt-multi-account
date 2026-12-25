@@ -66,4 +66,28 @@ for (const disposeDuringRefresh of [false, true]) {
   }
   quota.dispose()
 }
-console.log('Native quota smoke passed: installed Models.getAuth refresh + quota GET; rotated token persistence survives unload, zero inference, zero network, zero profile access.')
+// Exercise the installed OAuth implementation too, not just a replacement
+// refresh function. Intercept its exact POST without connecting to any host.
+for (const status of [400, 401, 403, 429, 503]) {
+  let calls = 0
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), 'https://auth.openai.com/oauth/token')
+    assert.equal(init.method, 'POST'); calls++
+    return Response.json({ error: { code: status === 400 ? 'invalid_grant' : 'other', message: 'synthetic-private' } }, { status })
+  }
+  const grant = { type: 'oauth', accountId: 'synthetic', access: 'synthetic-access', refresh: 'synthetic-refresh', expires: Date.now() + 120000 }
+  const accounts = {
+    acquireAccount: async () => ({ release() {} }),
+    recordStore: () => ({ readRecord: async () => ({ kind: 'grant', payload: grant }) }),
+    credentialStore: () => ({ read: async () => grant, modify: async (_, mutate) => mutate(grant) }),
+  }
+  const quota = createAccountQuotaReader({ accounts, id: 'synthetic', createModels, openaiCodexProvider })
+  try {
+    const card = await bounded(quota.read())
+    assert.equal(calls, 1)
+    assert.equal(card.diagnostic.status, status)
+    assert.equal(card.diagnostic.reason, status === 400 ? 'revoked' : 'http')
+    assert.doesNotMatch(JSON.stringify(card), /synthetic|invalid_grant/)
+  } finally { quota.dispose() }
+}
+console.log('Native quota smoke passed: installed Models.getAuth, proactive OAuth errors, quota GET, persistence on unload; zero inference, network or profile access.')

@@ -122,6 +122,7 @@ const deadlineFailure = () => failure('REASONING_DEADLINE_EXCEEDED', 'Persistent
 /** Dependency injection keeps routing/lease behavior testable without importing the Host runtime. */
 export function createRoutingAdapter({ LlmAdapter, LlmError, metadataAdapter, makeAccountAdapter, registry, checkMode, prepareMedia, now = Date.now }, accounts) {
   const delegates = new Map()
+  const credentialsFor = id => accounts.requestCredentials?.(id) ?? accounts.credentialStore(id)
   // Same user turn across tool calls and retries. No history or account data goes to disk.
   const deadlines = new Map()
   function deadlineFor(options, identity) {
@@ -140,7 +141,7 @@ export function createRoutingAdapter({ LlmAdapter, LlmError, metadataAdapter, ma
   }
   const delegateFor = id => {
     if (typeof id !== 'string' || !id) throw failure('SESSION_ACCOUNT_REQUIRED', 'Select a ChatGPT account for this session')
-    if (!delegates.has(id)) delegates.set(id, makeAccountAdapter(accounts.credentialStore(id)))
+    if (!delegates.has(id)) delegates.set(id, makeAccountAdapter(credentialsFor(id)))
     return delegates.get(id)
   }
   return new class extends LlmAdapter {
@@ -222,7 +223,7 @@ export function createRoutingAdapter({ LlmAdapter, LlmError, metadataAdapter, ma
           request.signal?.throwIfAborted()
           if (attachment) variant = { ...variant, attachment }
         }
-        const adapter = variant ? makeAccountAdapter(accounts.credentialStore(lease.accountId), variant) : delegateFor(lease.accountId)
+        const adapter = variant ? makeAccountAdapter(credentialsFor(lease.accountId), variant) : delegateFor(lease.accountId)
         const prepared = await adapter.prepareCall(NATIVE_PROVIDER, request.model, request.signal)
         request.signal?.throwIfAborted()
         for await (const chunk of prepared.stream(request)) {

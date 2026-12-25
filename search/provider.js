@@ -64,7 +64,7 @@ export function createChatGPTSearchProvider(ctx, accounts, dependencies) {
           // Acquisition may finish after cancellation. Never orphan that reservation.
           if (settled || controller.signal.aborted) { acquired.release(); throw controller.signal.reason }
           lease = acquired
-          const store = accounts.credentialStore(lease.accountId)
+          const store = accounts.requestCredentials?.(lease.accountId) ?? accounts.credentialStore(lease.accountId)
           const credentials = Object.fromEntries(['read', 'list', 'modify', 'delete'].map(method => [method, (...args) => {
             // Native Models races auth against abort, but an OAuth refresh already
             // inside modify must still persist. Track the store work independently.

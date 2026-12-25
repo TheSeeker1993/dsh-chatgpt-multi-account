@@ -14,7 +14,7 @@ export class ChatDefaults {
   }
   async configured(id) {
     if (typeof id !== 'string' || !this.accounts.accounts.get(id) || this.accounts.removing.has(id)) return false
-    return Boolean((await this.accounts.credentials.describeRecord(this.accounts.key(id))).configured)
+    return Boolean((await this.accounts.recordStore(id).describeRecord()).configured)
   }
   async view(record) {
     const value = record ?? empty()

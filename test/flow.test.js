@@ -175,6 +175,16 @@ test('no registered flow is a named failure, and nothing is begun', async () => 
   assert.equal(view.code, 'NO_FLOW')
 })
 
+test('an old record cannot hide failed re-login or leak untrusted error codes', async () => {
+  const { login, fail } = harness({ configured: true })
+  await login.start()
+  fail(Object.assign(Error('private'), { code: 'PRIVATE' })); await tick()
+  const view = await login.status()
+  assert.equal(view.status, 'signed-in'); assert.equal(view.code, 'login-failed')
+  await login.start(); fail(Error('Credential store modify failed for openai-codex')); await tick()
+  assert.equal((await login.status()).code, 'CREDENTIAL_WRITE_FAILED')
+})
+
 test('a second sign-in does not start beside the first', async () => {
   const { login, state, finish } = harness()
   await login.start()

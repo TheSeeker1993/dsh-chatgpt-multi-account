@@ -14,6 +14,8 @@ export interface ReaderOptions {
   fetch?: typeof fetch
   /** Auth-only native refresh for this account. Never an inference request. */
   refreshGrant?: (grant: PiAiGrant, signal: AbortSignal) => Promise<void>
+  refreshAheadMs?: number
+  onGrant?: (grant: PiAiGrant) => void
 }
 
 /** Message codes the client turns into copy. The host ships no prose to the UI. */
@@ -65,6 +67,10 @@ function messageFor(error: unknown): string {
   return UNAVAILABLE
 }
 
+function readFailure(): QueryFailedCard {
+  return { ...failed(UNAVAILABLE, undefined), diagnostic: { stage: 'credentials', reason: 'read', status: null, retryAt: null, attempt: 1 } }
+}
+
 /**
  * Serial usage reads against the Codex grant `dsh-llm-pi-ai` owns.
  *
@@ -80,6 +86,7 @@ export class QuotaReader {
   private active: AbortController | undefined
   private epoch = 0
   private issuer: string | undefined
+  private lastFailure?: QueryFailedCard
 
   constructor(private readonly options: ReaderOptions) {
     const ttl = options.cacheTtlMs
@@ -92,14 +99,19 @@ export class QuotaReader {
     return job
   }
 
+  interrupt(): void {
+    this.epoch++
+    this.active?.abort()
+  }
+
   /**
    * Drop the cached card, after a sign-out. The cache is not keyed by account, so without
    * this a sign-in with another account within the TTL would be shown the last one's quota.
    */
   forget(): void {
-    this.epoch++
+    this.interrupt()
     this.cache.clear()
-    this.active?.abort()
+    this.lastFailure = undefined
   }
 
   dispose(): void {
@@ -115,23 +127,21 @@ export class QuotaReader {
     try {
       grant = await readGrant(this.options.credentials)
     } catch {
-      return failed(UNAVAILABLE, this.cache.get(Date.now()))
+      return readFailure()
     }
     if (this.disposed || epoch !== this.epoch) return failed(STOPPED, undefined)
     if (grant === null) {
       this.cache.clear()
+      this.lastFailure = undefined
       return signedOut()
     }
-    if (this.issuer !== grant.accountId) { this.cache.clear(); this.issuer = grant.accountId }
-    if (!refresh) {
-      const hit = this.cache.get(Date.now())
-      if (hit?.freshness === 'fresh') return hit.card
-    }
+    if (this.issuer !== grant.accountId) { this.cache.clear(); this.lastFailure = undefined; this.issuer = grant.accountId }
+    this.options.onGrant?.(grant)
     if (this.disposed) return failed(STOPPED, undefined)
     const original = grant
     this.active = new AbortController()
     try {
-      if (isExpired(grant, Date.now())) {
+      if (isExpired(grant, Date.now() + (this.options.refreshAheadMs ?? 0))) {
         if (!this.options.refreshGrant) return failed(TOKEN_STALE, this.cache.get(Date.now()))
         try { await this.options.refreshGrant(grant, this.active.signal) }
         catch (error) {
@@ -140,13 +150,19 @@ export class QuotaReader {
           return failed(code === 'QUOTA_REAUTH_REQUIRED' ? 'quota-reauth-required' : 'quota-refresh-failed', this.cache.get(Date.now()))
         }
         if (this.disposed || epoch !== this.epoch) return failed(STOPPED, undefined)
-        grant = await readGrant(this.options.credentials)
+        try { grant = await readGrant(this.options.credentials) } catch { return readFailure() }
         if (!grant || grant.accountId !== original.accountId) { this.cache.clear(); return failed(UNAVAILABLE, undefined) }
         if (isExpired(grant, Date.now())) return failed('quota-refresh-failed', this.cache.get(Date.now()))
       }
       this.active.signal.throwIfAborted()
+      if (this.lastFailure && (this.lastFailure.diagnostic?.retryAt ?? 0) > Date.now()) return this.lastFailure
+      if (!refresh && !this.lastFailure) {
+        const hit = this.cache.get(Date.now())
+        if (hit?.freshness === 'fresh') return hit.card
+      }
       const quota = await readUsage(grant, this.active.signal, this.options.fetch)
-      const latest = await readGrant(this.options.credentials)
+      let latest: PiAiGrant | null
+      try { latest = await readGrant(this.options.credentials) } catch { return readFailure() }
       if (this.disposed || epoch !== this.epoch) return failed(STOPPED, undefined)
       if (!latest || latest.accountId !== grant.accountId) { this.cache.clear(); return failed(UNAVAILABLE, undefined) }
       const card = {
@@ -158,10 +174,27 @@ export class QuotaReader {
         windows: quota.windows,
       }
       this.cache.put(card, card.fetchedAt)
+      this.lastFailure = undefined
       return card
     } catch (error) {
       if (this.disposed || epoch !== this.epoch) return failed(STOPPED, undefined)
-      return failed(messageFor(error), this.cache.get(Date.now()))
+      // Do not show the previous account's stale windows if another process
+      // replaced the record while the usage request was failing.
+      let latest: PiAiGrant | null
+      try { latest = await readGrant(this.options.credentials) } catch { return readFailure() }
+      if (this.disposed || epoch !== this.epoch) return failed(STOPPED, undefined)
+      if (!latest || latest.accountId !== original.accountId) { this.cache.clear(); this.lastFailure = undefined; return failed(UNAVAILABLE, undefined) }
+      const card = failed(messageFor(error), this.cache.get(Date.now()))
+      if (error instanceof UsageError) {
+        const { reason, status, retryMs } = error
+        const attempt = (this.lastFailure?.diagnostic?.attempt ?? 0) + 1
+        const temporary = ['server', 'network', 'timeout', 'rate-limit'].includes(reason)
+        const delay = temporary ? Math.max(retryMs, Math.min(300_000, 10_000 * 2 ** Math.min(attempt - 1, 5))) : 0
+        card.diagnostic = { stage: 'usage', status, attempt, retryAt: delay ? Date.now() + delay : null,
+          reason: reason === 'network' || reason === 'timeout' || reason === 'blocked' ? reason : reason === 'payload' ? 'invalid' : 'http' }
+        this.lastFailure = card
+      }
+      return card
     } finally {
       this.active = undefined
     }

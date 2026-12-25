@@ -206,6 +206,10 @@ window.__ModuleLoader__.load({
 .gl-account-manage .gl-input{flex:1 1 180px;width:100%}
 .gl-account .gl-desc{display:none}
 .gl-account .gl-windows{gap:12px}
+.gl-account .gl-head,.gl-account .gl-row,.gl-account .gl-title{flex-wrap:wrap}
+.gl-account .gl-main{flex-basis:160px;overflow-wrap:anywhere}
+.gl-account .gl-end{margin-left:auto}
+.gl-account .gl-head-meta{white-space:normal}
 .gl-dock{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:300px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:20px}
 .gl-dock select{width:170px;max-width:100%;min-width:0;height:28px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;padding:0 6px;text-overflow:ellipsis}
 .gl-dock select:disabled{opacity:.6}
@@ -343,6 +347,22 @@ window.__ModuleLoader__.load({
     let defaultsCsrfToken = null
     let resetCsrfToken = null
     async function request(path, body, signal) {
+      if (!/^api\/chatgpt-(accounts|auth|quota)(\?|$)/.test(path)) return fetchJson(path, body, signal)
+      // Bound the entire operation, including the response body and bridges that ignore abort.
+      if (signal?.aborted) throw new Error('CANCELLED')
+      const controller = new AbortController()
+      const cancel = () => controller.abort(new Error('CANCELLED'))
+      signal?.addEventListener('abort', cancel, { once: true })
+      const timeout = setTimeout(() => controller.abort(new Error('REQUEST_TIMEOUT')), path.startsWith('api/chatgpt-quota') ? 40_000 : 15_000)
+      try {
+        const aborted = new Promise((_, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true }))
+        return await Promise.race([fetchJson(path, body, controller.signal), aborted])
+      } finally {
+        clearTimeout(timeout)
+        signal?.removeEventListener('abort', cancel)
+      }
+    }
+    async function fetchJson(path, body, signal) {
       const defaultsRequest = path === 'api/chatgpt-defaults'
       if (defaultsRequest && body !== undefined && !defaultsCsrfToken) {
         await request('api/chatgpt-defaults', undefined, signal)
@@ -372,64 +392,75 @@ window.__ModuleLoader__.load({
     function getAuth(accountId, signal) {
       return request(`api/chatgpt-auth?accountId=${encodeURIComponent(accountId)}`, undefined, signal)
     }
-    function postAuth(accountId, body) {
-      return request('api/chatgpt-auth', { ...body, accountId })
+    function postAuth(accountId, body, signal) {
+      return request('api/chatgpt-auth', { ...body, accountId }, signal)
     }
-    function useAccounts(sessionId) {
-      const [snapshot, setSnapshot] = React.useState(null)
-      const [error, setError] = React.useState('')
-      const [pending, setPending] = React.useState(false)
-      const generation = React.useRef(0)
-      const mounted = React.useRef(false)
-      const scopeKey = React.useRef(sessionId)
-      scopeKey.current = sessionId
-      const mutationActive = React.useRef(false)
-      const refresh = React.useCallback(async () => {
-        const ticket = ++generation.current
+    function accountErrorKey(code) {
+      if (code === 'ALREADY_IN_FLIGHT') return 'LOGIN_IN_PROGRESS'
+      if (code === 'SESSION_BUSY') return 'busySession'
+      return ['ACCOUNT_BUSY', 'LOGIN_IN_PROGRESS', 'CREDENTIAL_READ_FAILED', 'CREDENTIAL_DELETE_FAILED', 'CREDENTIAL_WRITE_FAILED',
+        'NO_FLOW', 'NOT_COMMITTED', 'UNKNOWN_METHOD', 'login-failed', 'logout-failed', 'REQUEST_TIMEOUT'].includes(code) ? code : 'requestFailed'
+    }
+    function watchAccounts(sessionId, publish) {
+      const lifetime = new AbortController()
+      const active = new Set(), errors = new Map()
+      let snapshot = null, readError = '', reading, revision = 0
+      const emit = () => publish({ sessionId, snapshot, error: errors.get('') || readError, pending: active.has(''),
+        pendingIds: new Set(active), errors: new Map(errors), refresh, mutate })
+      const load = async (force = false) => {
+        if (lifetime.signal.aborted || (reading && !force)) return
+        reading?.abort()
+        const controller = reading = new AbortController()
         try {
-          const next = await request(`api/chatgpt-accounts${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`)
-          if (!Array.isArray(next?.accounts)) throw new Error('Invalid accounts response')
-          if (mounted.current && ticket === generation.current) { setSnapshot(next); setError('') }
+          const next = await request(`api/chatgpt-accounts${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`, undefined, controller.signal)
+          if (!Array.isArray(next?.accounts)) throw new Error()
+          if (!controller.signal.aborted) { snapshot = next; readError = ''; emit() }
         } catch (e) {
-          if (mounted.current && ticket === generation.current) setError(e instanceof Error ? e.message : 'Request failed')
-        }
-      }, [sessionId])
-      React.useEffect(() => {
-        mounted.current = true
-        setSnapshot(null); setPending(false); mutationActive.current = false
-        void refresh()
-        const onChange = () => { void refresh() }
-        accountEvents.addEventListener('changed', onChange)
-        window.addEventListener('focus', onChange)
-        const timer = setInterval(onChange, 5000)
-        return () => {
-          mounted.current = false; generation.current++
-          clearInterval(timer); accountEvents.removeEventListener('changed', onChange); window.removeEventListener('focus', onChange)
-        }
-      }, [refresh])
+          if (!controller.signal.aborted) { readError = accountErrorKey(e?.message); emit() }
+        } finally { if (reading === controller) reading = null }
+      }
+      const refresh = () => { errors.delete(''); return load(true) }
+      const onChange = () => { ++revision; void load(true) }
       const mutate = async (body) => {
-        if (pending || mutationActive.current) return false
-        const targetScope = sessionId
-        mutationActive.current = true
-        setPending(true); setError(''); ++generation.current
+        // Session selection is exclusive. Settings mutations only lock their own row.
+        const key = body.action === 'select' ? '' : body.accountId ?? ''
+        if (lifetime.signal.aborted || active.has(key)) return false
+        const ticket = ++revision, isolated = !active.size
+        active.add(key); errors.delete(key); reading?.abort(); emit()
         try {
-          const next = await request('api/chatgpt-accounts', body)
-          if (!Array.isArray(next?.accounts) || (body.action === 'select' && next.sessionAccountId !== body.accountId)) throw new Error('Invalid accounts response')
+          const next = await request('api/chatgpt-accounts', body, lifetime.signal)
+          if (lifetime.signal.aborted) return false
+          if (!Array.isArray(next?.accounts) || (body.action === 'select' && next.sessionAccountId !== body.accountId)) throw new Error()
           if (body.action === 'remove') invalidateCatalog(body.accountId)
-          if (mounted.current && scopeKey.current === targetScope) { ++generation.current; setSnapshot(next) }
+          // Concurrent POST snapshots can arrive out of order. Reconcile those via GET.
+          if (isolated && ticket === revision) { snapshot = next; readError = '' }
           accountsChanged()
           return true
         } catch (e) {
-          if (mounted.current && scopeKey.current === targetScope) {
-            if (body.action === 'select') { ++generation.current; setSnapshot(null); void refresh() }
-            setError(e instanceof Error ? e.message : 'Request failed')
+          if (!lifetime.signal.aborted) {
+            if (body.action === 'select') snapshot = null
+            errors.set(key, accountErrorKey(e?.message))
+            void load(true)
           }
           return false
         } finally {
-          if (scopeKey.current === targetScope) { mutationActive.current = false; if (mounted.current) setPending(false) }
+          active.delete(key)
+          if (!lifetime.signal.aborted) emit()
         }
       }
-      return { snapshot, error, pending, refresh, mutate }
+      emit(); void load()
+      accountEvents.addEventListener('changed', onChange)
+      window.addEventListener('focus', onChange)
+      const timer = setInterval(() => void load(), 5000)
+      return () => {
+        lifetime.abort(); reading?.abort(); clearInterval(timer)
+        accountEvents.removeEventListener('changed', onChange); window.removeEventListener('focus', onChange)
+      }
+    }
+    function useAccounts(sessionId) {
+      const [view, setView] = React.useState(null)
+      React.useEffect(() => watchAccounts(sessionId, setView), [sessionId])
+      return view && view.sessionId === sessionId ? view : { pending: true, refresh: () => {}, mutate: async () => false }
     }
 
     /** What the flow is asking, in this page's words where the question is one we recognize. */
@@ -499,44 +530,26 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'gl-sub' }, h('p', { className: 'gl-note' }, notice.message))
     }
 
-    /**
-     * The sign-in the harness does not offer.
-     *
-     * The flow belongs to pi-ai; this only starts it and renders its notices and questions.
-     * An attempt is not resumable, so a reload during sign-in means starting over.
-     */
-    function AccountCard({ t, accountId, auth, setAuth, plan }) {
-      const [busy, setBusy] = React.useState(false)
-
-      const send = React.useCallback(async (body) => {
-        setBusy(true)
-        try {
-          const next = await postAuth(accountId, body)
-          invalidateCatalog(accountId)
-          setAuth(next)
-          accountsChanged()
-        } catch (caught) {
-          setAuth({ status: 'failed', label: null, methods: [], notice: null, prompt: null, code: caught instanceof Error ? caught.message : 'login-failed', revoked: null })
-        } finally {
-          setBusy(false)
-        }
-      }, [accountId, setAuth])
-
-      const status = auth?.status ?? 'signed-out'
+    // A stored grant alone does not establish access; a quota error alone does not revoke it.
+    function accessLabel(card) {
+      const status = card?.diagnostic?.status
+      if (card?.message === 'quota-reauth-required' || card?.message === 'quota-signed-out') return 'authRequired'
+      if (card?.diagnostic?.stage === 'credentials' && card.diagnostic.reason === 'read') return 'CREDENTIAL_READ_FAILED'
+      if (card?.diagnostic?.reason === 'write') return 'CREDENTIAL_WRITE_FAILED'
+      if (['invalid', 'changed', 'revoked', 'missing'].includes(card?.diagnostic?.reason)) return 'checkFailed'
+      if (card?.message === 'quota-token-rejected' || card?.message === 'quota-blocked' || card?.diagnostic?.reason === 'blocked' ||
+        (status >= 400 && status < 500 && status !== 408 && status !== 429)) return 'checkRejected'
+      if (card?.status === 'logged-in' && card.freshness === 'fresh' && !card.diagnostic) return 'authVerified'
+      return card ? 'checkUnavailable' : 'authSaved'
+    }
+    function AccountCard({ t, auth, card, busy, send, actionError }) {
+      const status = auth.status
       const pending = status === 'pending'
       const signedIn = status === 'signed-in'
-      const tone = signedIn ? 'ok' : pending ? 'busy' : status === 'failed' ? 'error' : undefined
-      const title = signedIn
-        ? text(t, 'signedIn')
-        : pending
-          ? text(t, 'signingIn')
-          : status === 'cancelled'
-            ? text(t, 'loginCancelled')
-            : status === 'failed'
-              ? text(t, 'loginFailed')
-              : text(t, 'signedOut')
-      const description = signedIn ? text(t, 'signedInHint') : pending ? null : text(t, 'signedOutHint')
-      const error = (status === 'failed' || signedIn) && auth?.code ? (known(t, auth.code) ?? auth.code) : null
+      const plan = planName(card?.planType)
+      const title = signedIn ? accessLabel(card) : pending ? 'signingIn' : status === 'cancelled' ? 'loginCancelled' : status === 'failed' ? 'loginFailed' : 'signedOut'
+      const tone = title === 'authVerified' ? 'ok' : pending ? 'busy' : status === 'failed' || (signedIn && title !== 'authSaved') ? 'error' : undefined
+      const error = actionError || (signedIn && auth.code === 'login-failed' ? 'reloginFailed' : auth.code && accountErrorKey(auth.code))
       const revokedNote = auth?.revoked === true
         ? text(t, 'revokedOk')
         : auth?.revoked === false
@@ -547,11 +560,10 @@ window.__ModuleLoader__.load({
         h('div', { className: 'gl-row' },
           h('span', { className: 'gl-dot', 'data-tone': tone, 'aria-hidden': true }),
           h('div', { className: 'gl-main' },
-            h('div', { className: 'gl-title' },
-              h('span', null, title),
+            h('div', { className: 'gl-title', role: 'status' },
+              h('span', null, text(t, title)),
               signedIn && plan ? h('span', { className: 'gl-chip' }, plan) : null,
             ),
-            description ? h('div', { className: 'gl-desc' }, description) : null,
           ),
           h('div', { className: 'gl-end' },
             pending
@@ -569,7 +581,7 @@ window.__ModuleLoader__.load({
         ),
         pending && auth?.notice ? h(NoticeArea, { t, notice: auth.notice }) : null,
         pending && auth?.prompt ? h(PromptArea, { t, prompt: auth.prompt, busy, send }) : null,
-        error ? h('div', { className: 'gl-sub' }, h('p', { className: 'gl-note', 'data-tone': 'error' }, error)) : null,
+        error ? h('div', { className: 'gl-sub' }, h('p', { className: 'gl-note', role: 'alert', 'data-tone': 'error' }, text(t, error))) : null,
         !error && revokedNote
           ? h('div', { className: 'gl-sub' }, h('p', { className: 'gl-note', 'data-tone': auth.revoked ? undefined : 'error' }, revokedNote))
           : null,
@@ -948,7 +960,56 @@ window.__ModuleLoader__.load({
           h('div', null, h('div', { className: 'gl-limit-meta' }, h('span', null, text(t, 'pickerUnknown')), h('button', { type: 'button', className: 'gl-icon', disabled: pending, 'aria-label': text(t, 'refresh'), 'data-spin': pending ? 'true' : undefined, onClick: onRefresh }, RefreshIcon)), accountId ? h(ResetMenu, { t, accountId, accountLabel, disabled: resetDisabled, onConsumed, onBusyChange: onResetBusyChange }) : null))
     }
 
-    function QuotaCard({ t, card, pending, onRefresh }) {
+    function safeDiagnostic(value) {
+      if (!['refresh', 'usage', 'credentials'].includes(value?.stage)) return null
+      const { stage, reason, status, retryAt, attempt } = value
+      return {
+        stage,
+        reason: ['http', 'timeout', 'network', 'read', 'write', 'invalid', 'missing', 'revoked', 'changed', 'unknown', 'blocked'].includes(reason) ? reason : 'unknown',
+        status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : null,
+        retryAt: Number.isSafeInteger(retryAt) && retryAt > 0 && retryAt <= 8640000000000000 ? retryAt : null,
+        attempt: Number.isSafeInteger(attempt) && attempt >= 0 ? attempt : 0,
+      }
+    }
+    async function copyDiagnostic(value) {
+      try {
+        const diagnostic = safeDiagnostic(value)
+        if (!diagnostic) return 'copyFailed'
+        await navigator.clipboard.writeText(JSON.stringify(diagnostic))
+        return 'copied'
+      } catch { return 'copyFailed' }
+    }
+    function diagnosticSummary(t, { stage, reason, status }) {
+      return [text(t, 'stage-' + stage), reason !== 'http' || !status ? text(t, 'reason-' + reason) : null,
+        status && `HTTP ${status}`].filter(Boolean).join(' · ')
+    }
+    function DiagnosticCopy({ t, diagnostic }) {
+      const [feedback, setFeedback] = React.useState('')
+      return h('div', { className: 'gl-choices' },
+        h('span', { className: 'gl-note' }, diagnosticSummary(t, diagnostic)),
+        h('button', { type: 'button', className: 'gl-link', onClick: async () => setFeedback(await copyDiagnostic(diagnostic)) }, text(t, 'copyDiagnostic')),
+        h('span', { className: 'gl-note', role: 'status' }, feedback ? text(t, feedback) : null))
+    }
+    function autoCheck(card) {
+      const { attempt, reason, status } = card.diagnostic
+      return attempt > 0 && attempt <= 3 && ['checkUnavailable', 'CREDENTIAL_READ_FAILED'].includes(accessLabel(card)) &&
+        (['network', 'timeout', 'unknown', 'read'].includes(reason) || status === 408 || status === 429 || status >= 500)
+    }
+    function quotaMessage(t, card) {
+      if (!card || card.status === 'logged-in') return null
+      // We cannot safely replay an old refresh token after a failed write or
+      // malformed rotation. Checking quota again cannot repair that record.
+      if (card.diagnostic?.reason === 'write' || (card.diagnostic?.stage === 'refresh' && ['changed', 'invalid'].includes(card.diagnostic.reason))) {
+        return text(t, 'quota-reauth-required')
+      }
+      switch (accessLabel(card)) {
+        case 'CREDENTIAL_READ_FAILED': case 'CREDENTIAL_WRITE_FAILED': return null // action is already in the title
+        case 'checkRejected': return text(t, 'checkRejectedHint')
+        case 'checkFailed': return text(t, 'checkFailedHint')
+        default: return (card.message && known(t, card.message)) || text(t, 'quota-unavailable')
+      }
+    }
+    function QuotaCard({ t, card, pending, onRefresh, seconds, disabled }) {
       const [now, setNow] = React.useState(Date.now())
       React.useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(timer) }, [])
       const meta = pending
@@ -958,9 +1019,8 @@ window.__ModuleLoader__.load({
           : card.freshness === 'fresh'
             ? (now - card.fetchedAt < 60_000 ? text(t, 'updatedJustNow') : text(t, 'updatedAt', { time: clockTime(card.fetchedAt) }))
             : text(t, 'staleAt', { time: shortTime(card.fetchedAt) })
-      const message = card && card.status !== 'logged-in' && card.message
-        ? (known(t, card.message) ?? card.message)
-        : null
+      const message = quotaMessage(t, card)
+      const diagnostic = safeDiagnostic(card?.diagnostic)
       const windows = card?.windows ?? []
       return h('section', { className: 'gl-card', 'aria-label': text(t, 'quota') },
         h('div', { className: 'gl-head' },
@@ -969,73 +1029,135 @@ window.__ModuleLoader__.load({
           meta ? h('span', { className: 'gl-head-meta' }, meta) : null,
           h('button', {
             type: 'button',
-            className: 'gl-icon',
-            'aria-label': text(t, 'refresh'),
-            'data-spin': pending ? 'true' : undefined,
-            disabled: pending,
+            className: 'gl-btn',
+            'aria-busy': pending,
+            disabled: disabled || pending || seconds > 0,
             onClick: onRefresh,
             style: meta ? undefined : { marginLeft: 'auto' },
-          }, RefreshIcon),
+          }, text(t, 'checkAccess')),
         ),
         h('div', { className: 'gl-windows' },
           !card && pending
             ? [h('div', { key: 'a', className: 'gl-skeleton', style: { width: '40%' } }), h('div', { key: 'b', className: 'gl-skeleton', style: { width: '80%' } })]
             : null,
           message ? h('p', { className: 'gl-note', 'data-tone': card.freshness === 'stale' ? undefined : 'error' }, message) : null,
+          seconds > 0 ? h('p', { className: 'gl-note', role: 'timer' }, text(t, autoCheck(card) ? 'checkIn' : 'manualCheckIn', { n: String(seconds) })) : null,
+          diagnostic ? h(DiagnosticCopy, { key: JSON.stringify(diagnostic), t, diagnostic }) : null,
           card?.status === 'logged-in' && windows.length === 0 ? h('p', { className: 'gl-note' }, text(t, 'noWindows')) : null,
           windows.map((window) => h(WindowRow, { key: window.id, t, window, now })),
         ),
       )
     }
 
-    function AccountPanel({ t, account, pending, mutate }) {
-      const [auth, setAuth] = React.useState(null)
-      const [card, setCard] = React.useState(null)
-      const [quotaPending, setQuotaPending] = React.useState(false)
-      const [error, setError] = React.useState('')
+    function watchAccount(accountId, publish) {
+      let disposed = false, statusRequest, quotaRequest, poll, retry, readFailures = 0
+      let view = { accountId, auth: null, card: null, busy: false, quotaPending: false, seconds: 0 }
+      const update = patch => { view = { ...view, ...patch }; publish(view) }
+      const stopQuota = () => {
+        clearTimeout(retry)
+        quotaRequest?.abort(); quotaRequest = null
+      }
+      const countdown = () => {
+        if (disposed || view.busy || view.auth?.status !== 'signed-in') return
+        const { retryAt } = view.card.diagnostic
+        const remaining = retryAt - Date.now()
+        if (remaining <= 0) {
+          if (autoCheck(view.card)) void loadQuota(true)
+          else update({ seconds: 0 })
+          return
+        }
+        update({ seconds: Math.ceil(remaining / 1000) })
+        retry = setTimeout(countdown, Math.min(1000, remaining))
+      }
+      const loadQuota = async force => {
+        if (disposed || view.busy || quotaRequest || view.auth?.status !== 'signed-in') return
+        clearTimeout(retry)
+        if (view.card?.diagnostic?.retryAt > Date.now()) { countdown(); return }
+        const controller = quotaRequest = new AbortController()
+        update({ quotaPending: true, seconds: 0 })
+        let card
+        try {
+          card = await request(`api/chatgpt-quota?accountId=${encodeURIComponent(accountId)}`, force ? {} : undefined, controller.signal)
+          if (!Array.isArray(card?.windows)) throw new Error()
+          card = { ...card, diagnostic: safeDiagnostic(card.diagnostic) }
+        } catch (e) {
+          const previous = view.card
+          card = { status: 'query-failed', freshness: previous?.fetchedAt ? 'stale' : 'empty',
+            fetchedAt: previous?.fetchedAt ?? null, message: e?.message === 'REQUEST_TIMEOUT' ? 'REQUEST_TIMEOUT' : 'quota-unavailable',
+            planType: previous?.planType ?? null, windows: previous?.windows ?? [] }
+        }
+        if (controller.signal.aborted) return
+        quotaRequest = null
+        update({ quotaPending: false, card })
+        if (card.diagnostic?.retryAt > Date.now()) countdown()
+      }
+      const status = async (body, force = false) => {
+        if (disposed || view.busy || (!body && !force && statusRequest)) return
+        clearTimeout(poll); statusRequest?.abort()
+        const controller = statusRequest = new AbortController()
+        if (body) {
+          stopQuota()
+          update({ busy: true, checkingStatus: false, quotaPending: false, actionError: '', readError: '' })
+        } else update({ checkingStatus: true })
+        try {
+          const next = await (body ? postAuth(accountId, body, controller.signal) : getAuth(accountId, controller.signal))
+          if (controller.signal.aborted) return
+          if (!['pending', 'signed-in', 'signed-out', 'cancelled', 'failed'].includes(next?.status)) throw new Error()
+          statusRequest = null; readFailures = 0
+          const settled = view.auth?.status === 'pending' && next.status !== 'pending'
+          if (body || settled) { invalidateCatalog(accountId); accountsChanged() }
+          else if (view.auth?.code === 'CREDENTIAL_READ_FAILED' && !next.code) accountsChanged()
+          const keep = (!body || next.code) && next.status === 'signed-in' && view.auth?.status === 'signed-in'
+          if (!keep) stopQuota()
+          const recovered = settled && next.status === 'signed-in' && view.actionError === 'REQUEST_TIMEOUT'
+          update({ auth: next, readError: '', checkingStatus: false, busy: false, actionError: recovered ? '' : view.actionError,
+            ...(!keep && { card: null, seconds: 0, quotaPending: false }) })
+          if (next.status === 'signed-in' && !view.card) void loadQuota(false)
+          else if (body && view.seconds) countdown()
+        } catch (e) {
+          if (controller.signal.aborted) return
+          statusRequest = null
+          const error = accountErrorKey(e?.message)
+          update(body ? { busy: false, actionError: error } : { readError: error, checkingStatus: false })
+          if (body) {
+            // A timed-out POST may have reached the Host. Read its status; never replay it.
+            if (view.seconds) countdown()
+            void status(); return
+          }
+          if (++readFailures >= 3) return
+        }
+        if (view.auth?.status === 'pending') poll = setTimeout(() => void status(), 1500)
+      }
+      return { status, check: () => loadQuota(true), dispose() {
+        disposed = true; clearTimeout(poll); statusRequest?.abort(); stopQuota()
+      } }
+    }
+    function AccountPanel({ t, account, pending, mutate, mutationError }) {
+      const controller = React.useRef(null)
+      const [panel, setPanel] = React.useState(null)
       const [label, setLabel] = React.useState(account.label)
       const [confirming, setConfirming] = React.useState(false)
       React.useEffect(() => { setLabel(account.label) }, [account.label])
       React.useEffect(() => {
-        let live = true
-        let inFlight = false
-        const controller = new AbortController()
-        const load = async () => {
-          if (inFlight) return
-          inFlight = true
-          try {
-            const next = await getAuth(account.id, controller.signal)
-            if (live) {
-              if (auth?.status === 'pending' && next.status !== 'pending') invalidateCatalog(account.id)
-              setAuth(next); setError('')
-            }
-          } catch (e) { if (live) setError(e instanceof Error ? e.message : 'Request failed') }
-          finally { inFlight = false }
-        }
-        void load()
-        const timer = auth?.status === 'pending' ? setInterval(() => { void load() }, 1500) : undefined
-        return () => { live = false; controller.abort(); if (timer !== undefined) clearInterval(timer) }
-      }, [account.id, auth?.status])
-      const loadQuota = React.useCallback(async (refresh) => {
-        setQuotaPending(true)
-        try {
-          const next = await request(`api/chatgpt-quota?accountId=${encodeURIComponent(account.id)}`, refresh ? {} : undefined)
-          setCard(next)
-        } catch {
-          setCard(current => ({ status: 'query-failed', freshness: current ? 'stale' : 'empty',
-            fetchedAt: current?.fetchedAt ?? null, message: 'quota-unavailable', planType: current?.planType ?? null,
-            windows: current?.windows ?? [] }))
-        } finally { setQuotaPending(false) }
+        const current = controller.current = watchAccount(account.id, setPanel)
+        return () => current.dispose()
       }, [account.id])
-      const signedIn = auth?.status === 'signed-in'
-      React.useEffect(() => { if (signedIn) void loadQuota(false); else setCard(null) }, [signedIn, loadQuota])
+      React.useEffect(() => { void controller.current.status(undefined, true) }, [account.id, account.configured, account.credentialError])
+      const { auth, card, busy, quotaPending, seconds, readError, actionError, checkingStatus } = panel?.accountId === account.id ? panel : {}
+      // The direct status read is newer than the list snapshot, even if list polling is down.
+      const storageError = auth?.code === 'CREDENTIAL_READ_FAILED' || (account.credentialError && !auth)
+      const error = storageError ? 'CREDENTIAL_READ_FAILED' : readError
       return h('article', { className: 'gl-account', 'aria-label': account.label },
         h('div', { className: 'gl-account-heading' }, account.label),
-        error ? h('p', { className: 'gl-note', role: 'alert' }, error) : null,
-        auth ? h(AccountCard, { t, accountId: account.id, auth, setAuth, plan: planName(card?.planType) }) : h('p', { className: 'gl-note' }, text(t, 'loading')),
-        signedIn ? h(QuotaCard, { t, card, pending: quotaPending, onRefresh: () => void loadQuota(true) }) : null,
+        error ? h('div', { className: 'gl-row', role: 'alert' }, text(t, error),
+          h('button', { className: 'gl-btn', type: 'button', disabled: pending || busy || checkingStatus, 'aria-busy': checkingStatus,
+            onClick: () => void controller.current.status() }, text(t, checkingStatus ? 'refreshing' : 'retry'))) : null,
+        auth && !storageError ? h(AccountCard, { t, auth, card, busy: busy || pending, actionError, send: controller.current.status }) :
+          !error ? h('p', { className: 'gl-note' }, text(t, 'loading')) : null,
+        auth?.status === 'signed-in' && !storageError ? h(QuotaCard, { t, card, pending: quotaPending, disabled: busy || pending, seconds, onRefresh: controller.current.check }) : null,
+        mutationError ? h('p', { className: 'gl-note', 'data-tone': 'error', role: 'alert' }, text(t, mutationError)) : null,
         h('details', { className: 'gl-account-manage' },
-          h('summary', null, text(t, 'accountDetails')),
+          h('summary', null, text(t, account.id === 'legacy' ? 'rename' : 'accountDetails')),
           h('form', { className: 'gl-row', onSubmit: event => { event.preventDefault(); if (label.trim()) void mutate({ action: 'rename', accountId: account.id, label: label.trim() }) } },
             h('input', { className: 'gl-input', value: label, maxLength: 80, 'aria-label': text(t, 'accountLabel'), onChange: event => setLabel(event.target.value) }),
             h('button', { className: 'gl-btn', type: 'submit', disabled: pending || !label.trim() || label.trim() === account.label }, text(t, 'rename')),
@@ -1291,11 +1413,11 @@ window.__ModuleLoader__.load({
         .map(entry => entry.account)
     }
     function GptLinkSection({ t, remote }) {
-      const { snapshot, error, pending, refresh, mutate } = useAccounts()
+      const { snapshot, error, pending, pendingIds, errors, refresh, mutate } = useAccounts()
       const [label, setLabel] = React.useState('')
       return h(React.Fragment, null, h('div', { className: 'gl' },
         h('style', null, css + pickerCss + presentationCss), h('h2', { className: 'gl-heading' }, text(t, 'accounts')),
-        h('p', { className: 'gl-intro' }, text(t, snapshot?.accounts.some(account => account.configured) ? 'setupConnected' : 'setupHint')),
+        snapshot?.accounts.length === 0 ? h('p', { className: 'gl-intro' }, text(t, 'setupHint')) : null,
         h(AdminModeSetting, { t }),
         h('form', { className: 'gl-form', onSubmit: async event => {
           event.preventDefault()
@@ -1303,11 +1425,10 @@ window.__ModuleLoader__.load({
         } },
           h('input', { className: 'gl-input', value: label, maxLength: 80, 'aria-label': text(t, 'accountLabel'), placeholder: text(t, 'accountLabel'), onChange: event => setLabel(event.target.value) }),
           h('button', { type: 'submit', className: 'gl-btn', disabled: pending || !label.trim() }, text(t, 'addAccount'))),
-        error ? h('div', { role: 'alert' }, `${text(t, 'requestFailed')} ${error} `,
+        error ? h('div', { role: 'alert' }, text(t, error), ' ',
           h('button', { className: 'gl-btn', type: 'button', onClick: () => void refresh() }, text(t, 'retry'))) : null,
         !snapshot && !error ? h('p', null, text(t, 'loading')) : null,
-        snapshot?.accounts.length === 0 ? h('p', { className: 'gl-note' }, text(t, 'emptyAccounts')) : null,
-        snapshot ? settingsAccountsNewestFirst(snapshot.accounts).map(account => h(AccountPanel, { key: account.id, t, account, pending, mutate })) : null,
+        snapshot ? settingsAccountsNewestFirst(snapshot.accounts).map(account => h(AccountPanel, { key: account.id, t, account, pending: pendingIds.has(account.id), mutationError: errors.get(account.id), mutate })) : null,
         snapshot?.accounts.some(account => account.configured) ? h(WebSearchSetup, { t, remote }) : null,
         h(SubagentSetup, { t, remote })))
     }
@@ -2287,7 +2408,7 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'gl-icon', 'aria-label': text(t, 'pickerClose'), disabled: selecting || resetBusy, onClick: close }, CloseIcon)),
             tab === 'other' ? h('input', { className: 'gl-input gl-picker-search', value: query, placeholder: text(t, 'pickerChoose'), 'aria-label': text(t, 'pickerSearch'), onChange: e => setQuery(e.target.value) }) : null,
             busy ? h('p', { className: 'gl-picker-info gl-picker-busy', role: 'status' }, text(t, 'pickerBusy')) : null,
-            accountError ? h('p', { className: 'gl-picker-info', role: 'alert' }, accountError) : !snapshot ? h('p', { className: 'gl-picker-info', role: 'status' }, text(t, 'loading')) : !accounts.length ? h('p', { className: 'gl-picker-info' }, text(t, 'pickerEmptyAccounts')) : null,
+            accountError ? h('p', { className: 'gl-picker-info', role: 'alert' }, text(t, accountError)) : !snapshot ? h('p', { className: 'gl-picker-info', role: 'status' }, text(t, 'loading')) : !accounts.length ? h('p', { className: 'gl-picker-info' }, text(t, 'pickerEmptyAccounts')) : null,
             error || state.error ? h('p', { className: 'gl-picker-info', role: 'alert' },
               simple && error === text(t, 'effortBeforeSwitch') ? text(t, 'simpleEffortBeforeSwitch') : error || state.error) : null,
             tab === 'gpt' && availableCatalog.stale ? h('p', { className: 'gl-picker-info', role: 'status' }, text(t, 'catalogStale')) : null,
@@ -3402,6 +3523,94 @@ window.__ModuleLoader__.load({
       de: ['Kontextfenster', 'Standard', 'Ein längerer Kontext kann mehr Kontingent verbrauchen.', 'Klicken Sie vor dem Kontowechsel auf das aktive Modell, um den Standardkontext wiederherzustellen.'],
       pt: ['Janela de contexto', 'Padrão', 'Um contexto maior pode consumir mais cota.', 'Clique no modelo ativo para restaurar o contexto padrão antes de trocar de conta.'],
     })) Object.assign(copy[lang], { contextLabel, contextDefault, contextHint, contextBeforeSwitch })
+
+    for (const [lang, values] of Object.entries({
+      ru: [
+        'Вход сохранён', 'Вход проверен', 'Нужно войти снова', 'Проверка временно недоступна', 'Проверка отклонена', 'Запрос отклонён. Это не означает, что нужно входить заново.',
+        'Проверить вход', 'Автопроверка через {n} с', 'Можно проверить через {n} с', 'Копировать диагностику', 'Скопировано', 'Не удалось скопировать. Проверьте доступ к буферу обмена.',
+        'Аккаунт занят. Дождитесь завершения запросов и повторите действие.', 'Завершите или отмените текущий вход, затем повторите действие.',
+        'Не удалось прочитать данные входа. Повторите проверку.', 'Не удалось удалить данные входа. Проверьте доступ к хранилищу DSH.', 'Не удалось сохранить данные входа. Проверьте доступ к хранилищу DSH.',
+        'Повторный вход не удался. Предыдущий вход сохранён.', 'Время ожидания истекло. Проверьте состояние перед повтором.',
+      ],
+      en: [
+        'Sign-in saved', 'Sign-in verified', 'Sign in again', 'Check temporarily unavailable', 'Check rejected', 'The request was rejected. This alone does not mean you need to sign in again.',
+        'Check sign-in', 'Automatic check in {n}s', 'Check again in {n}s', 'Copy diagnostics', 'Copied', 'Copy failed. Check clipboard access.',
+        'Account busy. Wait for requests to finish and try again.', 'Finish or cancel the current sign-in, then try again.',
+        'Could not read the saved sign-in. Try checking again.', 'Could not remove the saved sign-in. Check access to DSH storage.', 'Could not save the sign-in. Check access to DSH storage.',
+        'Sign-in failed. The previous sign-in is still saved.', 'Request timed out. Check the current state before trying again.',
+      ],
+      zh: [
+        '已保存登录信息', '登录已验证', '需要重新登录', '暂时无法检查', '检查请求被拒绝', '请求被拒绝，但这本身并不表示需要重新登录。',
+        '检查登录状态', '{n} 秒后自动检查', '{n} 秒后可再次检查', '复制诊断信息', '已复制', '复制失败，请检查剪贴板权限。',
+        '账号正忙，请等待请求完成后重试。', '请完成或取消当前登录，然后重试。',
+        '无法读取登录信息，请重新检查。', '无法删除登录信息，请检查 DSH 存储权限。', '无法保存登录信息，请检查 DSH 存储权限。',
+        '重新登录失败，原登录信息仍保留。', '请求超时，请先确认当前状态再重试。',
+      ],
+      ja: [
+        'ログイン情報を保存済み', 'ログイン確認済み', '再ログインが必要です', '一時的に確認できません', '確認が拒否されました', 'リクエストが拒否されましたが、再ログインが必要とは限りません。',
+        'ログインを確認', '{n} 秒後に自動確認', '{n} 秒後に再確認できます', '診断情報をコピー', 'コピーしました', 'コピーできませんでした。クリップボードの権限を確認してください。',
+        '使用中です。リクエストが完了してから再試行してください。', '現在のログインを完了またはキャンセルしてから再試行してください。',
+        'ログイン情報を読み取れません。再確認してください。', 'ログイン情報を削除できません。DSH のストレージ権限を確認してください。', 'ログイン情報を保存できません。DSH のストレージ権限を確認してください。',
+        '再ログインに失敗しました。以前のログイン情報は残っています。', 'タイムアウトしました。再試行する前に現在の状態を確認してください。',
+      ],
+      es: [
+        'Sesión guardada', 'Sesión verificada', 'Vuelve a iniciar sesión', 'Verificación no disponible temporalmente', 'Verificación rechazada', 'Se rechazó la solicitud. Esto no implica que debas volver a iniciar sesión.',
+        'Verificar sesión', 'Verificación automática en {n} s', 'Podrás verificar en {n} s', 'Copiar diagnóstico', 'Copiado', 'No se pudo copiar. Comprueba el acceso al portapapeles.',
+        'Cuenta ocupada. Espera a que terminen las solicitudes y vuelve a intentarlo.', 'Completa o cancela el inicio de sesión actual y vuelve a intentarlo.',
+        'No se pudo leer la sesión. Vuelve a verificarla.', 'No se pudo eliminar la sesión. Comprueba el acceso al almacenamiento de DSH.', 'No se pudo guardar la sesión. Comprueba el acceso al almacenamiento de DSH.',
+        'No se pudo volver a iniciar sesión. Se conserva la sesión anterior.', 'Tiempo de espera agotado. Comprueba el estado antes de reintentar.',
+      ],
+      fr: [
+        'Connexion enregistrée', 'Connexion vérifiée', 'Reconnexion nécessaire', 'Vérification temporairement indisponible', 'Vérification refusée', 'La requête a été refusée. Cela ne signifie pas que vous devez vous reconnecter.',
+        'Vérifier la connexion', 'Vérification automatique dans {n} s', 'Vérification possible dans {n} s', 'Copier le diagnostic', 'Copié', 'Échec de la copie. Vérifiez l’accès au presse-papiers.',
+        'Compte occupé. Attendez la fin des requêtes et réessayez.', 'Terminez ou annulez la connexion en cours, puis réessayez.',
+        'Impossible de lire la connexion enregistrée. Réessayez.', 'Impossible de supprimer la connexion. Vérifiez l’accès au stockage DSH.', 'Impossible d’enregistrer la connexion. Vérifiez l’accès au stockage DSH.',
+        'La reconnexion a échoué. Les données précédentes ont été conservées.', 'Délai dépassé. Vérifiez l’état avant de réessayer.',
+      ],
+      de: [
+        'Anmeldung gespeichert', 'Anmeldung geprüft', 'Erneute Anmeldung nötig', 'Prüfung vorübergehend nicht möglich', 'Prüfung abgelehnt', 'Die Anfrage wurde abgelehnt. Eine erneute Anmeldung ist deshalb nicht unbedingt nötig.',
+        'Anmeldung prüfen', 'Automatische Prüfung in {n} s', 'Erneute Prüfung in {n} s möglich', 'Diagnose kopieren', 'Kopiert', 'Kopieren fehlgeschlagen. Zugriff auf die Zwischenablage prüfen.',
+        'Konto belegt. Warten Sie, bis die Anfragen abgeschlossen sind, und versuchen Sie es erneut.', 'Schließen Sie die laufende Anmeldung ab oder brechen Sie sie ab. Versuchen Sie es dann erneut.',
+        'Anmeldung konnte nicht gelesen werden. Erneut prüfen.', 'Anmeldung konnte nicht gelöscht werden. Zugriff auf den DSH-Speicher prüfen.', 'Anmeldung konnte nicht gespeichert werden. Zugriff auf den DSH-Speicher prüfen.',
+        'Erneute Anmeldung fehlgeschlagen. Die bisherige Anmeldung bleibt gespeichert.', 'Zeitüberschreitung. Prüfen Sie vor dem nächsten Versuch den Status.',
+      ],
+      pt: [
+        'Login salvo', 'Login verificado', 'Entre novamente', 'Verificação temporariamente indisponível', 'Verificação recusada', 'A solicitação foi recusada. Isso não significa que seja preciso entrar novamente.',
+        'Verificar login', 'Verificação automática em {n} s', 'Verificação disponível em {n} s', 'Copiar diagnóstico', 'Copiado', 'Falha ao copiar. Verifique o acesso à área de transferência.',
+        'Conta ocupada. Aguarde o fim das solicitações e tente novamente.', 'Conclua ou cancele o login atual e tente novamente.',
+        'Falha ao ler o login salvo. Verifique novamente.', 'Falha ao remover o login. Verifique o acesso ao armazenamento do DSH.', 'Falha ao salvar o login. Verifique o acesso ao armazenamento do DSH.',
+        'Falha ao entrar novamente. O login anterior foi mantido.', 'Tempo esgotado. Verifique o estado antes de tentar novamente.',
+      ],
+    })) {
+      const [authSaved, authVerified, authRequired, checkUnavailable, checkRejected, checkRejectedHint, checkAccess, checkIn, manualCheckIn,
+        copyDiagnostic, copied, copyFailed, ACCOUNT_BUSY, LOGIN_IN_PROGRESS, CREDENTIAL_READ_FAILED, CREDENTIAL_DELETE_FAILED, CREDENTIAL_WRITE_FAILED, reloginFailed, REQUEST_TIMEOUT] = values
+      Object.assign(copy[lang], { authSaved, authVerified, authRequired, checkUnavailable, checkRejected, checkRejectedHint, checkAccess, checkIn, manualCheckIn,
+        copyDiagnostic, copied, copyFailed, ACCOUNT_BUSY, LOGIN_IN_PROGRESS, CREDENTIAL_READ_FAILED, CREDENTIAL_DELETE_FAILED, CREDENTIAL_WRITE_FAILED, reloginFailed, REQUEST_TIMEOUT })
+    }
+
+    for (const [lang, labels] of Object.entries({
+      ru: ['Проверка не удалась', 'Проверьте выбранный аккаунт и повторите проверку.', 'Обновление входа', 'Квота', 'Хранилище DSH',
+        'Истекло время ожидания', 'Ошибка сети', 'Ошибка чтения', 'Ошибка записи', 'Некорректные данные', 'Данные отсутствуют', 'Доступ отозван', 'Данные входа изменились', 'Неизвестная ошибка', 'Запрос заблокирован'],
+      en: ['Check failed', 'Confirm the selected account and check again.', 'Sign-in refresh', 'Quota', 'DSH storage',
+        'Timed out', 'Network error', 'Read failed', 'Write failed', 'Invalid data', 'Missing data', 'Access revoked', 'Sign-in data changed', 'Unknown error', 'Request blocked'],
+      zh: ['检查失败', '请确认所选账号并重新检查。', '更新登录信息', '额度', 'DSH 存储',
+        '超时', '网络错误', '读取失败', '写入失败', '数据无效', '缺少数据', '访问权限已撤销', '登录信息已更改', '未知错误', '请求被拦截'],
+      ja: ['確認に失敗しました', '選択したアカウントを確認してから再試行してください。', '認証更新', '利用枠', 'DSH ストレージ',
+        'タイムアウト', 'ネットワークエラー', '読み取り失敗', '書き込み失敗', '無効なデータ', 'データなし', 'アクセス権の取り消し', 'ログイン情報が変更されました', '不明なエラー', 'リクエストがブロックされました'],
+      es: ['Verificación fallida', 'Confirma la cuenta seleccionada y vuelve a verificarla.', 'Renovación de sesión', 'Cuota', 'Almacenamiento de DSH',
+        'Tiempo agotado', 'Error de red', 'Error de lectura', 'Error de escritura', 'Datos no válidos', 'Faltan datos', 'Acceso revocado', 'Los datos de sesión han cambiado', 'Error desconocido', 'Solicitud bloqueada'],
+      fr: ['Échec de la vérification', 'Confirmez le compte sélectionné et réessayez.', 'Renouvellement de la connexion', 'Quota', 'Stockage DSH',
+        'Délai dépassé', 'Erreur réseau', 'Échec de lecture', 'Échec d’écriture', 'Données invalides', 'Données manquantes', 'Accès révoqué', 'Identifiants modifiés', 'Erreur inconnue', 'Requête bloquée'],
+      de: ['Prüfung fehlgeschlagen', 'Kontrollieren Sie das ausgewählte Konto und prüfen Sie es erneut.', 'Anmeldung erneuern', 'Kontingent', 'DSH-Speicher',
+        'Zeitüberschreitung', 'Netzwerkfehler', 'Lesefehler', 'Schreibfehler', 'Ungültige Daten', 'Fehlende Daten', 'Zugriff widerrufen', 'Anmeldedaten geändert', 'Unbekannter Fehler', 'Anfrage blockiert'],
+      pt: ['Falha na verificação', 'Confirme a conta selecionada e verifique novamente.', 'Renovação do login', 'Cota', 'Armazenamento do DSH',
+        'Tempo esgotado', 'Erro de rede', 'Falha de leitura', 'Falha de gravação', 'Dados inválidos', 'Dados ausentes', 'Acesso revogado', 'Dados de login alterados', 'Erro desconhecido', 'Solicitação bloqueada'],
+    })) {
+      const keys = ['checkFailed', 'checkFailedHint', 'stage-refresh', 'stage-usage', 'stage-credentials', 'reason-timeout', 'reason-network', 'reason-read',
+        'reason-write', 'reason-invalid', 'reason-missing', 'reason-revoked', 'reason-changed', 'reason-unknown', 'reason-blocked']
+      keys.forEach((key, index) => { copy[lang][key] = labels[index] })
+      copy[lang]['reason-http'] = 'HTTP'
+    }
 
     // Selection feedback is shared by all DSH languages.
     for (const [lang, values] of Object.entries({

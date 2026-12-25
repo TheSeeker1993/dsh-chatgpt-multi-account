@@ -1,4 +1,4 @@
-import { withRetry } from '../protocol/retry.js'
+import { retryAfterMs, withRetry } from '../protocol/retry.js'
 import type { PiAiGrant } from './grant.js'
 import { USAGE_TIMEOUT_MS } from './model.js'
 import { parseUsage, type ParsedQuota } from './parse.js'
@@ -18,10 +18,10 @@ export const USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage'
  */
 export const ORIGINATOR = 'dsh-gpt-link'
 
-export type UsageFailure = 'auth' | 'blocked' | 'rate-limit' | 'server' | 'network' | 'payload'
+export type UsageFailure = 'auth' | 'blocked' | 'rate-limit' | 'server' | 'network' | 'payload' | 'timeout' | 'request'
 
 export class UsageError extends Error {
-  constructor(readonly reason: UsageFailure, readonly status: number | null) {
+  constructor(readonly reason: UsageFailure, readonly status: number | null, readonly retryMs = 0) {
     super(reason)
     this.name = 'UsageError'
   }
@@ -33,12 +33,13 @@ function reasonOf(response: Response): UsageFailure {
   if (response.headers.get('cf-mitigated') !== null) return 'blocked'
   const status = response.status
   if (status === 401 || status === 403) return 'auth'
+  if (status === 408) return 'timeout'
   if (status === 429) return 'rate-limit'
-  return 'server'
+  return status >= 500 ? 'server' : 'request'
 }
 
 function retryable(error: unknown): boolean {
-  if (!(error instanceof UsageError)) return false
+  if (!(error instanceof UsageError) || error.retryMs > 0) return false
   return error.reason === 'server' || error.reason === 'network'
 }
 
@@ -47,6 +48,7 @@ async function once(grant: PiAiGrant, signal: AbortSignal, http: typeof fetch): 
   try {
     response = await http(USAGE_URL, {
       method: 'GET',
+      redirect: 'error',
       signal,
       headers: {
         accept: 'application/json',
@@ -57,15 +59,20 @@ async function once(grant: PiAiGrant, signal: AbortSignal, http: typeof fetch): 
     })
   } catch (error) {
     if (signal.aborted) throw error
+    if ((error as Error)?.name === 'TimeoutError') throw new UsageError('timeout', null)
     throw new UsageError('network', null)
   }
-  if (!response.ok) throw new UsageError(reasonOf(response), response.status)
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {})
+    throw new UsageError(reasonOf(response), response.status, retryAfterMs(response.headers.get('retry-after')))
+  }
   let body: unknown
   try {
     body = await response.json()
   } catch {
     throw new UsageError('payload', response.status)
   }
+  if (!body || typeof body !== 'object' || Array.isArray(body) || 'error' in body) throw new UsageError('payload', response.status)
   return parseUsage(body)
 }
 
@@ -79,5 +86,10 @@ export async function readUsage(
   http: typeof fetch = globalThis.fetch,
 ): Promise<ParsedQuota> {
   const timed = AbortSignal.any([signal, AbortSignal.timeout(USAGE_TIMEOUT_MS)])
-  return withRetry(() => once(grant, timed, http), retryable, timed)
+  try {
+    return await withRetry(() => once(grant, timed, http), retryable, timed)
+  } catch (error) {
+    if (timed.aborted && !signal.aborted) throw new UsageError('timeout', null)
+    throw error
+  }
 }

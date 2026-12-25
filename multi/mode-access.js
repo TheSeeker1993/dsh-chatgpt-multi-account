@@ -27,7 +27,7 @@ export function createModeAccess(accounts, { fetch, refreshForDispatch, timeoutM
       || (mode === 'persistent' && modelId !== 'gpt-6.3-astra') || (mode === 'ultra' && modelId.endsWith('-luna'))) reject()
     const grant = await verifyIdentity(accounts, accountId, replayIdentity)
     signal?.throwIfAborted()
-    if (refreshForDispatch && isExpired(grant, Date.now())) {
+    if (refreshForDispatch && isExpired(grant, Date.now() + 300_000)) {
       await refreshForDispatch(accountId, grant.accountId, signal)
       signal?.throwIfAborted()
       await verifyIdentity(accounts, accountId, replayIdentity)

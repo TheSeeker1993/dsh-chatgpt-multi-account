@@ -21,6 +21,13 @@ export interface QueryFailedCard {
   freshness: 'stale' | 'empty'
   fetchedAt: number | null
   message: string
+  diagnostic?: {
+    stage: 'usage' | 'credentials'
+    reason: 'http' | 'network' | 'timeout' | 'invalid' | 'blocked' | 'read'
+    status: number | null
+    retryAt: number | null
+    attempt: number
+  }
   planType: string | null
   windows: QuotaWindow[]
 }

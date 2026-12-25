@@ -21,7 +21,7 @@ export async function applyChatDefaults(defaults, accounts, agent, signal) {
     if (accounts.sessions.get(id)) return
     if (!next.available) fail('DEFAULT_ACCOUNT_UNAVAILABLE')
     accounts.assertAccount(next.accountId)
-    if (!(await accounts.credentials.describeRecord(accounts.key(next.accountId))).configured) fail('DEFAULT_ACCOUNT_UNAVAILABLE')
+    if (!(await accounts.recordStore(next.accountId).describeRecord()).configured) fail('DEFAULT_ACCOUNT_UNAVAILABLE')
     if (accounts.authorizing.has(next.accountId) || accounts.isAuthorizing(next.accountId)) fail('LOGIN_IN_PROGRESS')
     signal?.throwIfAborted()
     await accounts.sessions.put(id, { accountId: next.accountId })
