@@ -61,7 +61,12 @@ export async function installMultiAccount(ctx, config) {
       else if (body.action === 'remove') await services.remove(body.accountId)
       else throw new AccountError('INVALID_ACTION')
     }
-    return { ...await accounts.snapshot(sessionId), ...(createdAccountId ? { createdAccountId } : {}) }
+    const snapshot = await accounts.snapshot(sessionId)
+    if (sessionId === undefined && accounts.searchSlotLabels) {
+      const labels = accounts.searchSlotLabels()
+      for (const row of snapshot.accounts) if (row.configured && labels.has(row.id)) row.searchSlotLabel = labels.get(row.id)
+    }
+    return { ...snapshot, ...(createdAccountId ? { createdAccountId } : {}) }
   })
   register('/api/chatgpt-auth', async (method, query, body) => {
     const id = body.accountId ?? query.get('accountId')

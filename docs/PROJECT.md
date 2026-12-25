@@ -1,6 +1,6 @@
 # Передача проекта · 17.11.2026
 
-Рабочая версия: **0.5.19**. Статус публикации подтверждается отдельно после push; номер версии сам по себе не означает публикацию.
+Рабочая версия: **0.5.20**. Статус публикации подтверждается отдельно после push; номер версии сам по себе не означает публикацию.
 
 ## Что это
 Самостоятельный community-плагин DSH: несколько ChatGPT OAuth-аккаунтов, явный выбор аккаунта для каждой сессии, изолированные параллельные запросы, квоты и ручные сбросы Codex. Репозиторий этой копии: https://github.com/TheSeeker1993/dsh-chatgpt-multi-account (`origin`); исходный проект: https://gitflic.ru/project/421-mircli-ru/dsh-chatgpt-multi-account (`upstream`, на основе Clukay-Fun/dsh-gpt-link). Для выпуска новой версии этой копии увеличьте `version` в `package.json` и опубликуйте коммит в ветке `main` GitHub. Синхронизация с GitFlic не автоматическая.
@@ -20,6 +20,7 @@
 | `multi/accounts.js` | метаданные, native credential stores, serial gate, leases/busy, наследование |
 | `multi/auth.js` | нативный OAuth, отдельные auth/quota readers |
 | `multi/routing.js` | `chatgpt-session` → отдельный PiAiAdapter на аккаунт, replay isolation |
+| `search/provider.js`, `search/slots.js` | Общий hosted search и локальный `chatgptSlotSearch` v1 для Gateway 1.9.0. В `chatgpt_search_slots` только локальный отпечаток идентичности и случайная версия, без OAuth. Не публиковать сервис через Remote и не использовать метку UI для авторизации. |
 | `multi/resets.js` | список credits, staged consent, одноразовое расходование |
 | `multi/reset-host.js` | user-only HTTP API сбросов и CSRF |
 | `client/index.js` | весь актуальный React UI, переводы, CSS, общая spring-анимация |

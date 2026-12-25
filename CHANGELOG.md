@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.20
+
+- Provide Host-only `chatgptSlotSearch` v1 for LLM Gateway 1.9.0. Match the eight-character label in ChatGPT Link to the Gateway allowlist. Replacing the subscription invalidates the old permission.
+- Run a single native hosted search under an account-only lease. Verify the requested binding at reservation and dispatch, require completion evidence and return only structured sources. No fallback to another account, DeepSeek or a paid OpenAI API.
+- Add offline Gateway, Cordis and pi-ai integration coverage, including concurrent slots, cancellation and credential changes. Local search selection and Fetch settings remain unchanged.
+
 ## 0.5.19
 
 - Keep account settings responsive when several OAuth grants expire together. Give sign-in and removal priority over queued quota checks without interrupting an active token rotation.

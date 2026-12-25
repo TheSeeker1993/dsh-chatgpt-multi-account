@@ -41,6 +41,8 @@ async function runtimeImport(name) {
   return import(pathToFileURL(require.resolve(name)).href)
 }
 const { markAgentLoopRequest, projectFilesToText, fileHandleText } = await runtimeImport('@deepseek-ai/dsh-llm')
+const { Context } = await runtimeImport('@deepseek-ai/cordis')
+const cordis = new Context()
 const routes = new Map(), routeSpecs = new Map(), effects = [], records = new Map(), flows = new Map()
 const tables = new Map(), listeners = new Map(), searchProviders = new Map(), injections = []
 let adapter, mediaTools
@@ -49,6 +51,7 @@ const ctx = {
   logger: { warn() {} },
   effect(fn) { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose) },
   on(name, fn) { listeners.set(name, fn) },
+  provide(name, service) { effects.push(cordis.provide(name, service)) },
   get() { return undefined },
   tools: { include(registry) { mediaTools = registry } },
   agents: { get() { return undefined }, currentInitiator() { return undefined },
@@ -85,6 +88,9 @@ const ctx = {
 }
 await apply(ctx, {})
 await Promise.all(injections)
+const searchApi = cordis.get('chatgptSlotSearch')
+assert.equal(searchApi.version, 1)
+assert.deepEqual(searchApi.listSlots(), [])
 const target = adapter.imageRequestTarget('chatgpt-session', 'gpt-6.3-astra', { width: 1280, height: 720, bytes: 2000000, mimeType: 'image/png' })
 assert.ok(Number.isSafeInteger(target.maxImageBytes) && target.maxImageBytes > 0 && target.maxImageBytes <= 1048576,
   `Invalid native image budget: ${target.maxImageBytes}`)
@@ -155,6 +161,13 @@ await listeners.get('agent/created')({ source: 'resume', agent: {
 assert.equal(selection, undefined)
 const payload = Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'synthetic' } })).toString('base64url')
 records.set(`dsh-gpt-link/account-${id}`, { kind: 'grant', payload: { type: 'oauth', access: `e30.${payload}.fake`, refresh: 'fake', accountId: 'synthetic', expires: Date.now() + 3600000 } })
+await listeners.get('credentials/record-updated')(`dsh-gpt-link/account-${id}`)
+const [slot] = searchApi.listSlots()
+assert.equal(slot.account, `chatgpt:${id}`); assert.equal(slot.ready, true)
+const slotLabel = createHash('sha256').update(JSON.stringify([slot.account,slot.generation])).digest('hex').slice(0,8)
+const snapshot = (await call('/api/chatgpt-accounts')).data
+assert.equal(snapshot.accounts[0].searchSlotLabel, slotLabel)
+assert.ok(!JSON.stringify(snapshot).includes(slot.generation))
 // Real DSH offload listener and projection, synthetic history and mocked transport.
 {
   const { apply } = await runtimeImport('@deepseek-ai/dsh-compaction-image-offload')
@@ -323,4 +336,5 @@ if (process.env.DSH_MEDIA_SMOKE === '1') {
 assert.equal((await call('/api/chatgpt-accounts', { action: 'remove', accountId: id })).status, 200)
 assert.equal(records.size, 0)
 for (const dispose of effects.reverse()) await dispose()
+assert.equal(cordis.get('chatgptSlotSearch'), undefined)
 console.log('Installed-runtime smoke passed: real adapter/catalog/schema APIs, synthetic account CRUD/binding/auth status/quota, no OAuth or inference network calls.')

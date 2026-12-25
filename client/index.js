@@ -200,6 +200,8 @@ window.__ModuleLoader__.load({
 .gl-account>.gl-card{border:0;border-radius:0;background:transparent}
 .gl-account>.gl-card+.gl-card{border-top:1px solid var(--dsw-alias-border-l2)}
 .gl-account-heading{padding:14px 16px 0;font-weight:600;overflow-wrap:anywhere}
+.gl-account-heading .gl-search-slot{display:inline-flex;flex-wrap:wrap;gap:5px;margin-inline-start:10px;font-size:12px;font-weight:400;color:var(--dsw-alias-label-secondary)}
+.gl-search-slot code{user-select:all;direction:ltr;unicode-bidi:isolate}
 .gl-account-manage{border-top:1px solid var(--dsw-alias-border-l2);padding:10px 14px}
 .gl-account-manage>summary{cursor:pointer;color:var(--dsw-alias-label-secondary);font-size:12px}
 .gl-account-manage .gl-row{padding:12px 0 0;flex-wrap:wrap;gap:8px}
@@ -1132,7 +1134,15 @@ window.__ModuleLoader__.load({
         disposed = true; clearTimeout(poll); statusRequest?.abort(); stopQuota()
       } }
     }
-    function AccountPanel({ t, account, pending, mutate, mutationError }) {
+    function AccountPanel(props) {
+      // Remount the controller on a confirmed change, not a transient gap
+      // during OAuth refresh. Late quota results cannot reach the new row.
+      const label = props.account.searchSlotLabel
+      const lastSlot = React.useRef(label)
+      React.useEffect(() => { if (label) lastSlot.current = label }, [label])
+      return h(AccountContents, { ...props, key: label ?? lastSlot.current ?? '' })
+    }
+    function AccountContents({ t, account, pending, mutate, mutationError }) {
       const controller = React.useRef(null)
       const [panel, setPanel] = React.useState(null)
       const [label, setLabel] = React.useState(account.label)
@@ -1148,7 +1158,9 @@ window.__ModuleLoader__.load({
       const storageError = auth?.code === 'CREDENTIAL_READ_FAILED' || (account.credentialError && !auth)
       const error = storageError ? 'CREDENTIAL_READ_FAILED' : readError
       return h('article', { className: 'gl-account', 'aria-label': account.label },
-        h('div', { className: 'gl-account-heading' }, account.label),
+        h('div', { className: 'gl-account-heading' }, account.label,
+          account.configured && /^[a-f0-9]{8}$/.test(account.searchSlotLabel ?? '')
+            ? h('span', { className: 'gl-search-slot' }, text(t, 'gatewaySearchSlot'), h('code', null, '#', account.searchSlotLabel)) : null),
         error ? h('div', { className: 'gl-row', role: 'alert' }, text(t, error),
           h('button', { className: 'gl-btn', type: 'button', disabled: pending || busy || checkingStatus, 'aria-busy': checkingStatus,
             onClick: () => void controller.current.status() }, text(t, checkingStatus ? 'refreshing' : 'retry'))) : null,
@@ -3611,6 +3623,12 @@ window.__ModuleLoader__.load({
       keys.forEach((key, index) => { copy[lang][key] = labels[index] })
       copy[lang]['reason-http'] = 'HTTP'
     }
+
+    for (const [lang, value] of Object.entries({
+      ru: 'Метка поиска для LLM Gateway', en: 'LLM Gateway search slot', zh: 'LLM Gateway 搜索槽位',
+      ja: 'LLM Gateway 検索スロット', es: 'Ranura de búsqueda de LLM Gateway', fr: 'Emplacement de recherche LLM Gateway',
+      de: 'Suchslot für LLM Gateway', pt: 'Slot de pesquisa do LLM Gateway',
+    })) copy[lang].gatewaySearchSlot = value
 
     // Selection feedback is shared by all DSH languages.
     for (const [lang, values] of Object.entries({

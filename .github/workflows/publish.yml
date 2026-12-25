@@ -14,3 +14,31 @@ jobs:
           node-version: 24
       - run: npm test
       - run: npm pack --dry-run
+  # Publish only this requested GitHub release. PRs, branch pushes and other
+  # tags keep the read-only validation above. No npm publishing or installs.
+  release-0520:
+    if: github.event_name == 'push' && github.repository == 'TheSeeker1993/dsh-chatgpt-multi-account' && github.ref == 'refs/tags/v0.5.20'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Pack validated plugin
+        run: |
+          set -eu
+          npm pack --ignore-scripts
+          mv dsh-chatgpt-multi-account-0.5.20.tgz dsh-chatgpt-multi-account.tgz
+          tar -tzf dsh-chatgpt-multi-account.tgz | grep -Fx package/search/slots.js
+          echo 'Поиск ChatGPT через LLM Tunnel 1.9.0. Сверьте метку поиска в ChatGPT Link и разрешите нужный слот в LLM Gateway. На домашнем ПК закрепите «ChatGPT · LLM Tunnel».' > notes.txt
+          echo >> notes.txt
+          echo "SHA-256: $(sha256sum dsh-chatgpt-multi-account.tgz | cut -d' ' -f1)" >> notes.txt
+      - name: Publish GitHub release with installable archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create v0.5.20 dsh-chatgpt-multi-account.tgz --verify-tag --title '0.5.20 — Поиск ChatGPT через LLM Tunnel 1.9.0' --notes-file notes.txt

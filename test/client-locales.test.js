@@ -61,7 +61,7 @@ test('all eight locales explain account checks, storage errors, retry and diagno
   for (const [locale, copy] of Object.entries(messages)) {
     for (const key of ['authSaved', 'authVerified', 'checkRejected', 'checkUnavailable', 'authRequired', 'reloginFailed',
       'ACCOUNT_BUSY', 'LOGIN_IN_PROGRESS', 'CREDENTIAL_READ_FAILED', 'CREDENTIAL_DELETE_FAILED', 'CREDENTIAL_WRITE_FAILED',
-      'checkAccess', 'checkIn', 'manualCheckIn', 'copyDiagnostic', 'copied', 'copyFailed', 'stage-credentials', 'reason-timeout']) {
+      'checkAccess', 'checkIn', 'manualCheckIn', 'copyDiagnostic', 'copied', 'copyFailed', 'stage-credentials', 'reason-timeout', 'gatewaySearchSlot']) {
       assert.ok(copy[key]?.trim(), `${locale}.${key}`)
       assert.deepEqual(placeholders(copy[key]), placeholders(messages.en[key]), `${locale}.${key}`)
     }

@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto'
 
 export const LEGACY_KEY = 'llm-pi-ai/openai-codex'
+export const accountIdentity = (id, issuer) => createHash('sha256').update(`${id}:${issuer}`).digest('hex')
 export class AccountError extends Error {
   constructor(code) { super(code); this.code = code }
 }
@@ -158,7 +159,8 @@ export class Accounts {
       return this.reserveAccount(sessionId, accountId)
     })
   }
-  // Call only inside the shared exclusive gate.
+  // Call only inside the shared exclusive gate. A Host-only slot reservation
+  // has no agent/session: it protects the account but creates no chat binding.
   async reserveAccount(sessionId, accountId) {
     if (this.authorizing.has(accountId) || this.isAuthorizing(accountId)) fail('LOGIN_IN_PROGRESS')
     const record = await this.readCredential('readRecord', accountKey(accountId))
@@ -166,15 +168,15 @@ export class Accounts {
     if (typeof issuerAccount !== 'string' || !issuerAccount) fail('ACCOUNT_SIGNED_OUT')
     // A re-login can choose another issuer account under the same display label.
     // Hash only public identity, never tokens, before persisting replay provenance.
-    const replayIdentity = createHash('sha256').update(`${accountId}:${issuerAccount}`).digest('hex')
+    const replayIdentity = accountIdentity(accountId, issuerAccount)
     this.activeAccounts.set(accountId, (this.activeAccounts.get(accountId) ?? 0) + 1)
-    this.activeSessions.set(sessionId, (this.activeSessions.get(sessionId) ?? 0) + 1)
+    if (sessionId !== undefined) this.activeSessions.set(sessionId, (this.activeSessions.get(sessionId) ?? 0) + 1)
     let released = false
     return { accountId, replayIdentity, release: () => {
       if (released) return
       released = true
       this.activeAccounts.set(accountId, this.activeAccounts.get(accountId) - 1)
-      this.activeSessions.set(sessionId, this.activeSessions.get(sessionId) - 1)
+      if (sessionId !== undefined) this.activeSessions.set(sessionId, this.activeSessions.get(sessionId) - 1)
     } }
   }
   assertIdle(id) {

@@ -1,7 +1,7 @@
 const PROVIDER = 'openai-codex'
 const MODEL = 'gpt-6.1-sol'
 const ENDPOINT = 'https://chatgpt.com/backend-api/codex/responses'
-const SAFE_CODES = new Set(['PLUGIN_STOPPED', 'SESSION_ACCOUNT_REQUIRED', 'SESSION_NOT_FOUND', 'INVALID_SESSION', 'ACCOUNT_NOT_FOUND', 'ACCOUNT_SIGNED_OUT', 'ACCOUNT_BUSY', 'SESSION_BUSY', 'LOGIN_IN_PROGRESS', 'SESSION_CHOICE_PENDING', 'INVALID_QUERY', 'INVALID_MAX_RESULTS', 'MODEL_UNAVAILABLE', 'SEARCH_FAILED', 'SEARCH_NOT_EXECUTED', 'SEARCH_TIMEOUT', 'SEARCH_ABORTED', 'SEARCH_HTTP_400', 'SEARCH_HTTP_401', 'SEARCH_HTTP_403', 'SEARCH_HTTP_404', 'SEARCH_HTTP_408', 'SEARCH_HTTP_429', 'SEARCH_HTTP_500', 'SEARCH_HTTP_502', 'SEARCH_HTTP_503', 'SEARCH_HTTP_504', 'SEARCH_REQUEST_LIMIT', 'SEARCH_TARGET_BLOCKED', 'SEARCH_REDIRECT_BLOCKED'])
+const SAFE_CODES = new Set(['PLUGIN_STOPPED', 'SESSION_ACCOUNT_REQUIRED', 'SESSION_NOT_FOUND', 'INVALID_SESSION', 'ACCOUNT_NOT_FOUND', 'ACCOUNT_SIGNED_OUT', 'ACCOUNT_BUSY', 'SESSION_BUSY', 'LOGIN_IN_PROGRESS', 'SESSION_CHOICE_PENDING', 'INVALID_QUERY', 'INVALID_MAX_RESULTS', 'MODEL_UNAVAILABLE', 'SEARCH_FAILED', 'SEARCH_NOT_EXECUTED', 'SEARCH_TIMEOUT', 'SEARCH_ABORTED', 'SEARCH_HTTP_400', 'SEARCH_HTTP_401', 'SEARCH_HTTP_403', 'SEARCH_HTTP_404', 'SEARCH_HTTP_408', 'SEARCH_HTTP_429', 'SEARCH_HTTP_500', 'SEARCH_HTTP_502', 'SEARCH_HTTP_503', 'SEARCH_HTTP_504', 'SEARCH_REQUEST_LIMIT', 'SEARCH_TARGET_BLOCKED', 'SEARCH_REDIRECT_BLOCKED', 'SEARCH_SLOT_REVOKED'])
 const failure = code => Object.assign(new Error(code), { code })
 const sanitize = (error, WebError) => {
   const code = SAFE_CODES.has(error?.code) ? error.code : 'SEARCH_FAILED'
@@ -34,37 +34,43 @@ export function createChatGPTSearchProvider(ctx, accounts, dependencies) {
     available: () => loaded,
     // Tool assembly may have no initiating agent. Binding is checked only when actually invoked.
     ready: async () => loaded,
-    async search(request, signal) {
+    // A caller of the public web provider cannot inject a slot or resolver.
+    search: (request, signal) => run(request, signal),
+  }
+  async function run(request, signal, slot) {
       // Capture exactly once, synchronously, before any asynchronous work. Never accept a caller sessionId.
       let lease, timer, abortListener, settled = false, credentialsClosed = false
       const pendingCredentials = new Set()
       const controller = new AbortController()
       const abort = () => controller.abort(failure('SEARCH_ABORTED'))
       try {
-        const initiator = ctx.agents.currentInitiator()
+        const initiator = slot ? undefined : ctx.agents.currentInitiator()
         const sessionId = initiator?.session?.id
         const route = initiator?.session?.requestContext?.()?.provider
         if (!loaded) throw failure('PLUGIN_STOPPED')
-        if (typeof sessionId !== 'string' || !sessionId) throw failure('SESSION_ACCOUNT_REQUIRED')
+        if (!slot && (typeof sessionId !== 'string' || !sessionId)) throw failure('SESSION_ACCOUNT_REQUIRED')
         if (typeof request?.query !== 'string' || !request.query.trim() || request.query.length > 4000) throw failure('INVALID_QUERY')
         if (request.maxResults !== undefined && (!Number.isInteger(request.maxResults) || request.maxResults < 0 || request.maxResults > 50)) throw failure('INVALID_MAX_RESULTS')
         const limit = request.maxResults ?? 50
         if (signal?.aborted) throw failure('SEARCH_ABORTED')
         active.add(controller)
         signal?.addEventListener('abort', abort, { once: true })
-        timer = startTimer(() => controller.abort(failure('SEARCH_TIMEOUT')), 60000)
+        const budget = slot ? request.budgetMs : 60000
+        timer = startTimer(() => controller.abort(failure('SEARCH_TIMEOUT')), budget)
         const aborted = new Promise((_, reject) => {
           abortListener = () => reject(controller.signal.reason)
           controller.signal.addEventListener('abort', abortListener, { once: true })
         })
         const work = async () => {
-          const acquired = await (route === PROVIDER
+          const acquired = await (slot ? slot.acquire(controller.signal) : route === PROVIDER
             ? accounts.acquireAccount(sessionId, 'legacy')
             : accounts.acquireSession(sessionId))
           // Acquisition may finish after cancellation. Never orphan that reservation.
           if (settled || controller.signal.aborted) { acquired.release(); throw controller.signal.reason }
           lease = acquired
-          const store = accounts.requestCredentials?.(lease.accountId) ?? accounts.credentialStore(lease.accountId)
+          let guardError
+          const nativeStore = accounts.requestCredentials?.(lease.accountId) ?? accounts.credentialStore(lease.accountId)
+          const store = slot ? slot.guard(nativeStore) : nativeStore
           const credentials = Object.fromEntries(['read', 'list', 'modify', 'delete'].map(method => [method, (...args) => {
             // Native Models races auth against abort, but an OAuth refresh already
             // inside modify must still persist. Track the store work independently.
@@ -73,7 +79,12 @@ export function createChatGPTSearchProvider(ctx, accounts, dependencies) {
             let pending
             try { pending = Promise.resolve(store[method](...args)) } catch (error) { pending = Promise.reject(error) }
             pendingCredentials.add(pending)
-            void pending.then(() => pendingCredentials.delete(pending), () => pendingCredentials.delete(pending))
+            void pending.then(() => pendingCredentials.delete(pending), error => {
+              pendingCredentials.delete(pending)
+              // pi-ai may wrap credential errors or convert them to a stream
+              // error. Retain the safe classification, never the cause.
+              if (slot && ['SEARCH_SLOT_REVOKED', 'QUOTA_REAUTH_REQUIRED', 'QUOTA_ACCOUNT_CHANGED'].includes(error?.code)) guardError = failure('SEARCH_SLOT_REVOKED')
+            })
             return pending
           }]))
           const models = createModels({ credentials,
@@ -81,10 +92,16 @@ export function createChatGPTSearchProvider(ctx, accounts, dependencies) {
           models.setProvider(openaiCodexProvider())
           const model = models.getModel(PROVIDER, MODEL)
           if (!model) throw failure('MODEL_UNAVAILABLE')
-          let completedSearch = false, answer = '', requests = 0, guardError, httpError, streamError = false
+          let completedSearch = false, answer = '', requests = 0, httpError, streamError = false
           const sources = [], seen = new Set()
           let dropped = false
           const addSource = source => {
+            if (slot) {
+              const safe = slot.source(source)
+              if (!safe) { dropped = true; return }
+              if (safe.title !== source.title) dropped = true
+              source = safe
+            }
             if (typeof source?.url !== 'string' || source.url.length > 4096) return
             let url
             try { url = new URL(source.url) } catch { return }
@@ -108,7 +125,7 @@ export function createChatGPTSearchProvider(ctx, accounts, dependencies) {
             systemPrompt: 'Perform live web search for the user query. Give a concise answer with citations. Use only hosted web search; do not call other tools.',
             messages: [{ role: 'user', content: request.query, timestamp: Date.now() }],
           }, {
-            signal: controller.signal, transport: 'sse', maxRetries: 0, timeoutMs: 60000,
+            signal: controller.signal, transport: 'sse', maxRetries: 0, timeoutMs: budget,
             reasoningEffort: 'low', cacheRetention: 'none',
             onPayload(body) {
               const { previous_response_id, ...payload } = body
@@ -123,6 +140,12 @@ export function createChatGPTSearchProvider(ctx, accounts, dependencies) {
                 guardError = failure('SEARCH_TARGET_BLOCKED'); throw guardError
               }
               if (++requests > 1) { guardError = failure('SEARCH_REQUEST_LIMIT'); throw guardError }
+              if (slot) {
+                try { await slot.verify(init?.headers ?? input?.headers ?? {}) }
+                catch (error) { guardError = error; throw error }
+                controller.signal.throwIfAborted()
+                slot.assertCurrent()
+              }
               const response = await fetchImpl(input, { ...init, signal: controller.signal, redirect: 'error', credentials: 'omit' })
               if (response.redirected || (response.status >= 300 && response.status < 400)) {
                 guardError = failure('SEARCH_REDIRECT_BLOCKED'); throw guardError
@@ -143,10 +166,10 @@ export function createChatGPTSearchProvider(ctx, accounts, dependencies) {
           try {
             for await (const event of stream) {
               controller.signal.throwIfAborted()
-              if (event.type === 'text_delta' && typeof event.delta === 'string') answer = (answer + event.delta).slice(0, 12000)
+              if (!slot && event.type === 'text_delta' && typeof event.delta === 'string') answer = (answer + event.delta).slice(0, 12000)
               if (event.type === 'done') {
                 if (['error', 'aborted'].includes(event.message?.stopReason)) streamError = true
-                if (!answer) answer = (event.message?.content ?? []).filter(x => x.type === 'text').map(x => x.text).join('\n').slice(0, 12000)
+                if (!slot && !answer) answer = (event.message?.content ?? []).filter(x => x.type === 'text').map(x => x.text).join('\n').slice(0, 12000)
               }
               if (event.type === 'error') streamError = true
             }
@@ -154,7 +177,13 @@ export function createChatGPTSearchProvider(ctx, accounts, dependencies) {
           controller.signal.throwIfAborted()
           if (guardError || httpError) throw guardError ?? httpError
           if (streamError) throw failure('SEARCH_FAILED')
-          if (!completedSearch) throw failure('SEARCH_NOT_EXECUTED')
+          if (!completedSearch || (slot && requests !== 1)) throw failure('SEARCH_NOT_EXECUTED')
+          if (slot) {
+            await slot.verify()
+            controller.signal.throwIfAborted()
+            slot.assertCurrent()
+            return { completed: true, sources, truncated: dropped }
+          }
           return { content: answer, sources, truncated: dropped }
         }
         const workPromise = work()
@@ -177,19 +206,18 @@ export function createChatGPTSearchProvider(ctx, accounts, dependencies) {
         active.delete(controller)
         controller.abort(failure('SEARCH_ABORTED'))
       }
-    },
   }
-  return { provider, dispose }
+  return { provider, dispose, searchBound: run }
 }
 
-export async function installChatGPTSearch(ctx, accounts) {
+export async function installChatGPTSearch(ctx, accounts, { register = true } = {}) {
   const [{ createModels }, { openaiCodexProvider }, { WebError }] = await Promise.all([
     ctx.loader.import('@earendil-works/pi-ai'),
     ctx.loader.import('@earendil-works/pi-ai/providers/openai-codex'),
-    ctx.loader.import('@deepseek-ai/dsh-web'),
+    Promise.resolve().then(() => ctx.loader.import('@deepseek-ai/dsh-web')).catch(() => ({})),
   ])
   const installation = createChatGPTSearchProvider(ctx, accounts, { createModels, openaiCodexProvider, WebError })
   ctx.effect(() => installation.dispose, 'chatgpt-session-search: abort pending searches')
-  ctx.web.registerSearchProvider(installation.provider)
+  if (register) ctx.web.registerSearchProvider(installation.provider)
   return installation
 }
