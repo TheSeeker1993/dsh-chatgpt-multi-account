@@ -7,7 +7,7 @@ const source = readFileSync(new URL('../client/index.js', import.meta.url), 'utf
 const start = source.indexOf('    const AUTO_WEB_SEARCH =')
 const end = source.indexOf('    function WebSearchSetup(', start)
 assert.ok(start >= 0 && end > start)
-const { readWebSearchSetup, enableWebSearchSetup } = vm.runInNewContext(source.slice(start, end) + '\n({ readWebSearchSetup, enableWebSearchSetup })')
+const { settingsView, readWebSearchSetup, enableWebSearchSetup } = vm.runInNewContext(source.slice(start, end) + '\n({ settingsView, readWebSearchSetup, enableWebSearchSetup })')
 const auto = 'model-aware-search'
 const deepseek = 'deepseek-search-api'
 const ok = value => ({ ok: true, value })
@@ -39,6 +39,40 @@ test('web search status is read-only and distinguishes the native automatic opti
   assert.equal(state.title, null)
   assert.equal(state.available, true)
   assert.deepEqual(f.calls, [])
+})
+
+test('DSH auxiliary warning is independent of Web RPC, read-only and does not expose task settings', async () => {
+  const f = fixture()
+  const view = settingsView(f.remote.settings, { listProviders: () => undefined })
+  const changes = []
+  const unsubscribe = view.subscribe(() => changes.push(view.auxiliaryAuto()))
+  const aux = { ns: 'auxiliary-model', value: { model: 'automatic', privateField: 'do-not-keep' } }
+  await view.settings.describe()
+  assert.equal(view.auxiliaryAuto(), false)
+  f.remote.settings.describe = async () => ok({ namespaces: [aux] })
+  await assert.rejects(readWebSearchSetup(view), { message: 'webSearchUnavailable' })
+  assert.equal(view.auxiliaryAuto(), true)
+  assert.ok(!JSON.stringify(view).includes('do-not-keep'))
+  aux.value.model = { provider: 'chatgpt-session', model: 'gpt-6.2-sol' }
+  await view.settings.describe()
+  assert.equal(view.auxiliaryAuto(), false)
+  unsubscribe()
+  aux.value.model = 'automatic'
+  await view.settings.describe()
+  assert.deepEqual(changes, [true, false])
+  assert.deepEqual(f.calls, [])
+})
+
+test('a late settings response cannot re-enable an obsolete auxiliary warning', async () => {
+  let release
+  const settings = { describe: () => new Promise(resolve => { release = resolve }) }
+  const view = settingsView(settings, {})
+  const first = view.settings.describe()
+  settings.describe = async () => ok({ namespaces: [] })
+  await view.settings.describe()
+  release(ok({ namespaces: [{ ns: 'auxiliary-model', value: { model: 'automatic' } }] }))
+  await first
+  assert.equal(view.auxiliaryAuto(), false)
 })
 
 test('explicit enable writes only the search provider and verifies the result', async () => {

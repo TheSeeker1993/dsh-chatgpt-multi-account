@@ -1252,11 +1252,35 @@ window.__ModuleLoader__.load({
             h('button', { className: 'gl-btn', type: 'button', disabled: busy || !state?.writable || state.configured, onClick: () => { setSaved(false); setConfirming(true) } }, text(t, 'setupAction')),
             h('button', { className: 'gl-btn', type: 'button', disabled: busy, onClick: load }, text(t, 'refresh'))))
     }
-    Object.assign(copy.ru, { setupTitle: 'Модели субагентов', setupReady: 'Настроено: разрешены все 11 маршрутов ChatGPT.', setupNeeded: 'Требуется настройка.', setupAction: 'Настроить субагентов', setupNewChats: 'Применяется только к новым чатам. Субагенты наследуют выбранный аккаунт родителя.', setupConfirm: 'Включить выбор моделей и добавить эти 11 маршрутов? Остальные разрешения, включая openai-codex, сохранятся. Убрать ненужные маршруты можно в настройках Subagent.', setupSaved: 'Сохранено. Создайте новый чат, чтобы применить разрешения.', setupUnavailable: 'Настройки субагентов недоступны. Проверьте официальный плагин Subagent и обновите статус.', setupReadOnly: 'Настройки доступны только для чтения.', setupConflict: 'Настройки изменились параллельно. Обновите статус и подтвердите ещё раз.', setupFailed: 'Не удалось сохранить настройки. Обновите статус и повторите подтверждение.' })
-    Object.assign(copy.en, { setupTitle: 'Subagent models', setupReady: 'Configured: all 11 ChatGPT routes are permitted.', setupNeeded: 'Setup required.', setupAction: 'Set up subagents', setupNewChats: 'Applies only to new chats. Subagents inherit the parent’s selected account.', setupConfirm: 'Enable model selection and add these 11 routes? All other permissions, including openai-codex, remain unchanged. Remove unwanted routes in Subagent settings.', setupSaved: 'Saved. Start a new chat to apply permissions.', setupUnavailable: 'Subagent settings unavailable. Check the official Subagent plugin and refresh status.', setupReadOnly: 'Settings are read-only.', setupConflict: 'Settings changed concurrently. Refresh status and confirm again.', setupFailed: 'Could not save settings. Refresh status and confirm again.' })
-    Object.assign(copy.zh, { setupTitle: '子代理模型', setupReady: '已配置：已允许全部 11 个 ChatGPT 路由。', setupNeeded: '需要配置。', setupAction: '配置子代理', setupNewChats: '仅适用于新会话。子代理继承父会话选择的账号。', setupConfirm: '启用模型选择并添加这 11 个路由？其他权限（包括 openai-codex）保持不变。可在 Subagent 设置中移除不需要的路由。', setupSaved: '已保存。请新建会话以应用权限。', setupUnavailable: '子代理设置不可用。请检查官方 Subagent 插件并刷新状态。', setupReadOnly: '设置为只读。', setupConflict: '设置已被其他操作修改。请刷新状态并重新确认。', setupFailed: '保存失败。请刷新状态并重新确认。' })
+    Object.assign(copy.ru, { setupTitle: 'Модели субагентов', setupReady: 'Настроено: разрешены все 11 маршрутов ChatGPT.', setupNeeded: 'Требуется настройка.', setupAction: 'Настроить субагентов', setupNewChats: 'Разрешения действуют на весь профиль. Субагенты с chatgpt-session наследуют аккаунт родителя. Модель по умолчанию не меняется.', setupConfirm: 'Включить выбор моделей и добавить эти 11 маршрутов? Остальные разрешения, включая openai-codex, сохранятся. Убрать ненужные маршруты можно в настройках Subagent.', setupSaved: 'Разрешения сохранены.', setupUnavailable: 'Настройки субагентов недоступны. Проверьте официальный плагин Subagent и обновите статус.', setupReadOnly: 'Настройки доступны только для чтения.', setupConflict: 'Настройки изменились параллельно. Обновите статус и подтвердите ещё раз.', setupFailed: 'Не удалось сохранить настройки. Обновите статус и повторите подтверждение.' })
+    Object.assign(copy.en, { setupTitle: 'Subagent models', setupReady: 'Configured: all 11 ChatGPT routes are permitted.', setupNeeded: 'Setup required.', setupAction: 'Set up subagents', setupNewChats: 'Permissions apply across the profile. Subagents on chatgpt-session inherit the parent account. The default model is unchanged.', setupConfirm: 'Enable model selection and add these 11 routes? All other permissions, including openai-codex, remain unchanged. Remove unwanted routes in Subagent settings.', setupSaved: 'Permissions saved.', setupUnavailable: 'Subagent settings unavailable. Check the official Subagent plugin and refresh status.', setupReadOnly: 'Settings are read-only.', setupConflict: 'Settings changed concurrently. Refresh status and confirm again.', setupFailed: 'Could not save settings. Refresh status and confirm again.' })
+    Object.assign(copy.zh, { setupTitle: '子代理模型', setupReady: '已配置：已允许全部 11 个 ChatGPT 路由。', setupNeeded: '需要配置。', setupAction: '配置子代理', setupNewChats: '权限适用于整个配置。使用 chatgpt-session 的子代理继承父会话账号。默认模型不变。', setupConfirm: '启用模型选择并添加这 11 个路由？其他权限（包括 openai-codex）保持不变。可在 Subagent 设置中移除不需要的路由。', setupSaved: '权限已保存。', setupUnavailable: '子代理设置不可用。请检查官方 Subagent 插件并刷新状态。', setupReadOnly: '设置为只读。', setupConflict: '设置已被其他操作修改。请刷新状态并重新确认。', setupFailed: '保存失败。请刷新状态并重新确认。' })
 
     const AUTO_WEB_SEARCH = 'model-aware-search'
+    // The subagent and search panels both read settings. Keep only the latest
+    // auxiliary policy flag, even if neither optional provider is installed.
+    function settingsView(settings, web) {
+      const listeners = new Set()
+      let automatic = false, revision = 0
+      return {
+        web,
+        subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+        auxiliaryAuto: () => automatic,
+        settings: {
+          mutate: (...args) => settings.mutate(...args),
+          async describe() {
+            const ticket = ++revision
+            const result = await settings.describe()
+            const rows = result?.ok && result.value?.namespaces
+            if (ticket === revision && Array.isArray(rows)) {
+              const next = rows.find(row => row?.ns === 'auxiliary-model')?.value?.model === 'automatic'
+              if (next !== automatic) { automatic = next; for (const notify of listeners) notify() }
+            }
+            return result
+          },
+        },
+      }
+    }
     async function readWebSearchSetup(remote) {
       const [settings, providers] = await Promise.all([remote.settings.describe(), remote.web.listProviders()])
       const row = settings?.ok && Array.isArray(settings.value?.namespaces) && settings.value.namespaces.find(entry => entry?.ns === 'web')
@@ -1387,6 +1411,20 @@ window.__ModuleLoader__.load({
 .gl-model-cell>.gl-model-star { position:absolute; inset-inline-end:5px; inset-block:0; margin-block:auto; z-index:1 }
 .gl-picker-footer .gl-new-chat-defaults { margin-inline-start:0; min-height:30px; min-width:0; font-size:11px; line-height:16px }
 .gl-picker-footer .gl-picker-admin-switch { margin-inline-start:auto }
+.gl-team{flex:none;min-width:0;font:inherit;color:var(--dsw-alias-label-primary)}
+.gl-team-summary{display:flex;align-items:center;width:100%;min-height:32px;gap:7px;padding:4px 7px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer;text-align:start}
+.gl-team-summary:hover,.gl-team-summary[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover)}
+.gl-team-summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
+.gl-team-summary>span:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere}
+.gl-team-summary>span:last-of-type{color:var(--dsw-alias-label-secondary)}
+.gl-team-summary[data-enabled=true]>span:last-of-type,.gl-team-summary[data-enabled=true]>svg,.gl-team-mark{color:var(--dsw-alias-state-business-primary)}
+.gl-team-mark,.gl-team-summary>svg{flex:none}
+.gl-team-body{display:grid;gap:4px;padding:6px 8px 8px;overflow-wrap:anywhere;border-bottom:1px solid var(--dsw-alias-border-l2)}
+.gl-team-body .gl-new-chat-defaults{margin:0;font-size:12px}
+.gl-team-body p,.gl-team-feedback{margin:0;font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary)}
+.gl-team-feedback{padding:4px 8px;overflow-wrap:anywhere}
+.gl-team-body .gl-btn{white-space:normal;height:auto;min-height:32px;padding:4px 9px}
+.gl-team [role=alert]{color:var(--dsw-alias-state-error-primary)}
 .gl-media-notice { font-size:12px; color:var(--dsw-alias-label-secondary); max-width:32ch; white-space:normal; overflow-wrap:anywhere }
 .gl-picker-head .gl-picker-provider-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; flex:0 1 127px; min-width:0; margin-inline-end:auto }
 .gl-picker-head .gl-picker-provider-tabs>.gl-model-cell { justify-content:center; text-align:center; font-size:11px; line-height:16px; height:30px; min-height:30px; padding:3px 4px }
@@ -1426,6 +1464,7 @@ window.__ModuleLoader__.load({
     }
     function GptLinkSection({ t, remote }) {
       const { snapshot, error, pending, pendingIds, errors, refresh, mutate } = useAccounts()
+      const auxiliaryAuto = React.useSyncExternalStore(remote.subscribe, remote.auxiliaryAuto, remote.auxiliaryAuto)
       const [label, setLabel] = React.useState('')
       return h(React.Fragment, null, h('div', { className: 'gl' },
         h('style', null, css + pickerCss + presentationCss), h('h2', { className: 'gl-heading' }, text(t, 'accounts')),
@@ -1441,6 +1480,7 @@ window.__ModuleLoader__.load({
           h('button', { className: 'gl-btn', type: 'button', onClick: () => void refresh() }, text(t, 'retry'))) : null,
         !snapshot && !error ? h('p', null, text(t, 'loading')) : null,
         snapshot ? settingsAccountsNewestFirst(snapshot.accounts).map(account => h(AccountPanel, { key: account.id, t, account, pending: pendingIds.has(account.id), mutationError: errors.get(account.id), mutate })) : null,
+        auxiliaryAuto ? h('p', { className: 'gl-note', role: 'status' }, text(t, 'auxiliaryAuto')) : null,
         snapshot?.accounts.some(account => account.configured) ? h(WebSearchSetup, { t, remote }) : null,
         h(SubagentSetup, { t, remote })))
     }
@@ -2089,7 +2129,167 @@ window.__ModuleLoader__.load({
           'aria-label': text(t, 'mediaAttach'), disabled: blocked, onChange: pick }),
         error ? h('span', { className: 'gl-media-notice', role: 'alert' }, text(t, error)) : null)
     }
-    function UnifiedPicker({ t, sessionId, useSession, directory, locked, useAccess, useInput, inputActions, getDraftService, media }) {
+    // The built-in picker exclusively owns its child slots. Use the same
+    // session RPC and settings form, not a second slot declaration or DOM access.
+    function teamBridge(ctx) {
+      const listeners = new Set()
+      let rpc, form, snapshot = null
+      const publish = () => {
+        snapshot = rpc ? { rpc, form } : null
+        for (const notify of listeners) notify()
+      }
+      const attach = scope => {
+        scope.effect(() => {
+          const service = scope.remote.agentTeams
+          if (typeof service?.setEnabled !== 'function') return
+          const send = (id, enabled) => {
+            if (rpc !== send) throw new Error('TEAM_UNAVAILABLE')
+            return service.setEnabled(id, enabled)
+          }
+          rpc = send; publish()
+          return () => { if (rpc === send) { rpc = undefined; publish() } }
+        }, 'chatgpt: session team mode')
+      }
+      ctx.inject(['remote:agentTeams'], attach)
+      ctx.inject(['remote.agentTeams'], child => { if (!child.get('remote:agentTeams')) attach(child) })
+      // DSH 0.3 exposes a static defaultEnabled, not a live preference.
+      // Require the modern RPC key as well as a writable, revisioned form.
+      ctx.inject(['configForms', 'remote:agentTeams'], child => {
+        child.effect(() => {
+          const current = child.configForms.get('agent-team')
+          if (!current?.getSnapshot || !current.subscribe || !current.mutate) return
+          form = current; publish()
+          return () => { if (form === current) { form = undefined; publish() } }
+        }, 'chatgpt: optional team default')
+      })
+      return { read: () => snapshot, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) } }
+    }
+    function teamIcon(title) {
+      return h('svg', { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
+        strokeLinecap: 'round', className: title ? 'gl-team-mark' : undefined, 'aria-hidden': true },
+        title ? h('title', null, title) : null, h('circle', { cx: 9, cy: 8, r: 3.5 }),
+        h('path', { d: 'M2 20v-1a7 5 0 0 1 14 0v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5q4 1 4 5' }))
+    }
+    function TeamMark({ useProjection, t, id }) {
+      const active = useProjection('agentTeam', value => value?.enabled === true)
+      const label = text(t, 'teamTitle') + ': ' + text(t, 'teamOn')
+      return h(React.Fragment, null, active ? teamIcon(label) : null, h('span', { id, hidden: true }, active ? label : ''))
+    }
+    function TeamDefault({ form, disabled, t, toggle }) {
+      const subscribe = React.useCallback(fn => form.subscribe(fn), [form])
+      const state = React.useSyncExternalStore(subscribe, () => form.getSnapshot())
+      if (state.status !== 'ready' || typeof state.value?.defaultEnabled !== 'boolean') return null
+      const writable = state.writable === true && Number.isSafeInteger(state.revision)
+      return teamSwitch(text(t, 'teamFuture'), state.value.defaultEnabled, disabled || !writable, next => {
+        if (!writable || disabled || form.getSnapshot() !== state) return
+        toggle(() => form.mutate([{ op: 'set', path: ['defaultEnabled'], value: next }], state.revision))
+      })
+    }
+    function teamSwitch(label, checked, disabled, change, ref, hint) {
+      return h('label', { className: 'gl-new-chat-defaults' },
+        h('input', { type: 'checkbox', role: 'switch', ref, checked, disabled, 'aria-describedby': hint,
+          onChange: event => { if (!disabled && event.target.checked !== checked) change(event.target.checked) } }),
+        h('span', { className: 'gl-switch-track', 'aria-hidden': true }), h('span', null, label))
+    }
+    function TeamControl({ team, sessionId, t, open, locked, useProjection, useSession, useSessions, useAccess }) {
+      const enabled = useProjection('agentTeam', value => value?.enabled)
+      const used = useProjection('modelSelection', value => value && value.lastUsed !== null)
+      const root = useSession(s => s.subagent === null && !s.removed && s.openState === 'open')
+      const child = useSessions(s => s.byId[sessionId]?.origin === 'subagent')
+      const allowed = useAccess('agentTeams/setEnabled')
+      const shown = root && !child && allowed === true && typeof enabled === 'boolean'
+      const [expanded, setExpanded] = React.useState(false), [confirm, setConfirm] = React.useState(false)
+      const [pending, setPending] = React.useState(false), [failed, setFailed] = React.useState(null)
+      const saving = React.useRef(false), summary = React.useRef(null), current = React.useRef(null), cancel = React.useRef(null)
+      const panelId = React.useId(), hint = React.useId()
+      const disabled = locked || pending || typeof used !== 'boolean'
+      React.useLayoutEffect(() => {
+        if (!open || !shown) { setExpanded(false); setConfirm(false); setFailed(null); return }
+        if (!enabled || locked) setConfirm(false)
+      }, [open, shown, enabled, locked])
+      React.useLayoutEffect(() => {
+        if (!expanded) return
+        const target = confirm ? cancel.current : current.current
+        if (target && !target.disabled) target.focus()
+      }, [expanded, confirm])
+      if (!shown) return null
+      async function save(target, write) {
+        if (!open || disabled || saving.current) return
+        // The confirmation buttons unmount and switches become disabled.
+        // Move focus before that happens, never on a late RPC completion.
+        summary.current?.focus({ preventScroll: true })
+        saving.current = true; setPending(true); setFailed(null); setConfirm(false)
+        try { if (await write() !== true) setFailed(target) }
+        catch { setFailed(target) }
+        finally { saving.current = false; setPending(false) }
+      }
+      const select = next => save('teamHere', async () => (await team.rpc(sessionId, next))?.ok === true)
+      const back = () => {
+        if (confirm) { setConfirm(false); return }
+        setExpanded(false); summary.current?.focus({ preventScroll: true })
+      }
+      return h('div', { className: 'gl-team', onKeyDown: e => {
+        if (expanded && !e.defaultPrevented && !e.nativeEvent?.isComposing && (e.key === 'Escape' || (e.shiftKey && e.key === 'Tab' && e.target === current.current))) {
+          e.preventDefault(); e.stopPropagation(); back()
+        }
+      } },
+        h('button', { type: 'button', className: 'gl-team-summary', ref: summary, 'aria-expanded': expanded,
+          'aria-controls': expanded ? panelId : undefined, 'data-enabled': enabled,
+          onClick: () => { setConfirm(false); setExpanded(!expanded) } },
+          teamIcon(), h('span', null, text(t, 'teamTitle')), h('span', null, text(t, enabled ? 'teamOn' : 'teamOff')),
+          h('b', { 'aria-hidden': true }, expanded ? '−' : '+')),
+        expanded ? h('div', { id: panelId, className: 'gl-team-body', role: 'group', 'aria-label': text(t, 'teamTitle') },
+          h('p', { id: hint }, text(t, 'teamHint')),
+          confirm ? h(React.Fragment, null,
+            h('p', { role: 'alert' }, text(t, 'teamWarning')),
+            h('div', { className: 'gl-choices' },
+              h('button', { ref: cancel, type: 'button', className: 'gl-btn', onClick: back }, text(t, 'cancel')),
+              h('button', { type: 'button', className: 'gl-btn', disabled: disabled || !enabled, onClick: () => { if (enabled) void select(false) } }, text(t, 'teamDisable'))))
+            : h(React.Fragment, null,
+              teamSwitch(text(t, 'teamHere'), enabled, disabled, next => !next && used ? setConfirm(true) : select(next), current, hint),
+              team.form ? h(TeamDefault, { t, form: team.form, disabled, toggle: write => save('teamFuture', write) }) : null)) : null,
+        pending || failed ? h('p', { className: 'gl-team-feedback', role: failed ? 'alert' : 'status' },
+          failed ? text(t, failed) + ': ' + text(t, 'teamFailed') : text(t, 'loading')) : null)
+    }
+    // Streaming can move the composer without scrolling or resizing either
+    // element. Observe the trigger's old rectangle instead of polling each frame.
+    function followTrigger(anchor, node, place) {
+      let frame, movement, closed = false
+      const schedule = () => {
+        if (!closed && frame === undefined) frame = requestAnimationFrame(update)
+      }
+      function update() {
+        frame = undefined
+        movement?.disconnect()
+        const box = anchor.getBoundingClientRect()
+        place(box)
+        if (typeof IntersectionObserver !== 'function' || !box.width || !box.height) return
+        const { clientWidth, clientHeight } = document.documentElement
+        const margins = [box.top, clientWidth - box.right, clientHeight - box.bottom, box.left]
+        movement = new IntersectionObserver((_, source) => {
+          if (closed || source !== movement) return
+          // Ignore the initial delivery, including a partially clipped trigger.
+          const current = anchor.getBoundingClientRect()
+          if (current.top !== box.top || current.right !== box.right) schedule()
+        }, { rootMargin: margins.map(n => `${-Math.floor(n)}px`).join(' '), threshold: [0, 0.99, 1] })
+        movement.observe(anchor)
+      }
+      const observer = new ResizeObserver(schedule)
+      observer.observe(node); observer.observe(anchor)
+      window.addEventListener('resize', schedule)
+      document.addEventListener('scroll', schedule, true)
+      update()
+      return () => {
+        closed = true
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        observer.disconnect(); movement?.disconnect()
+        window.removeEventListener('resize', schedule); document.removeEventListener('scroll', schedule, true)
+      }
+    }
+    function UnifiedPicker({ t, sessionId, useSession, directory, locked, useAccess, useInput, inputActions, getDraftService, media, teams, useProjection, useSessions }) {
+      const team = React.useSyncExternalStore(teams.subscribe, teams.read)
+      const hasTeam = team && [useProjection, useSessions, useAccess].every(fn => typeof fn === 'function')
+      const teamStatusId = React.useId()
       const activated = advancedActivation.useEnabled()
       const modeEnabled = developerMode.useEnabled()
       const simple = !(activated && modeEnabled)
@@ -2185,9 +2385,8 @@ window.__ModuleLoader__.load({
       React.useLayoutEffect(() => {
         const node = dialog.current, anchor = trigger.current
         if (!node || !anchor || !open || unavailable) return
-        let frame = 0
-        const place = () => {
-          const box = anchor.getBoundingClientRect(), edge = 8, gap = 7
+        return followTrigger(anchor, node, box => {
+          const edge = 8, gap = 7
           const width = Math.min(440, window.innerWidth - edge * 2)
           const above = Math.max(0, box.top - edge - gap), below = Math.max(0, window.innerHeight - box.bottom - edge - gap)
           const upwards = above > below
@@ -2201,16 +2400,7 @@ window.__ModuleLoader__.load({
           node.style.left = Math.max(edge, Math.min(window.innerWidth - width - edge, box.right - width)) + 'px'
           node.style.top = Math.max(edge, Math.min(window.innerHeight - height - edge, upwards ? box.top - gap - height : box.bottom + gap)) + 'px'
           node.dataset.side = upwards ? 'above' : 'below'
-        }
-        place()
-        const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place() }) }
-        const observer = new ResizeObserver(schedule); observer.observe(node); observer.observe(anchor)
-        window.addEventListener('resize', schedule)
-        document.addEventListener('scroll', schedule, true)
-        return () => {
-          cancelAnimationFrame(frame); observer.disconnect()
-          window.removeEventListener('resize', schedule); document.removeEventListener('scroll', schedule, true)
-        }
+        })
       }, [open, unavailable, simple])
       React.useEffect(() => {
         if (!open) return
@@ -2400,7 +2590,8 @@ window.__ModuleLoader__.load({
           typeof useAccess === 'function' && typeof useInput === 'function' && typeof inputActions?.addAttachments === 'function' && getDraftService
           ? h(AstraMedia, { key: JSON.stringify([sessionId, selectedId, state.current.model]), t, sessionId, directory, model: state.current.model,
             inputActions, useAccess, useInput, useSession, getDraftService, disabled: !!(busy || selecting || resetBusy), media }) : null,
-        h('button', { ref: trigger, type: 'button', className: 'gl-picker-trigger', 'aria-label': triggerLabel, onClick: () => { if (resetBusy || inFlight.current) return; if (open) { close(); return } setQuery(''); setTab(state.current?.provider === 'chatgpt-session' || !state.current?.provider ? 'gpt' : 'other'); setPreviewId(selectedId ?? null); setOtherProvider(state.current?.provider ?? null); setOpen(true) }, disabled: !!locked || resetBusy, 'aria-haspopup': 'dialog', 'aria-expanded': open },
+        h('button', { ref: trigger, type: 'button', className: 'gl-picker-trigger', 'aria-label': triggerLabel, 'aria-describedby': hasTeam ? teamStatusId : undefined, onClick: () => { if (resetBusy || inFlight.current) return; if (open) { close(); return } setQuery(''); setTab(state.current?.provider === 'chatgpt-session' || !state.current?.provider ? 'gpt' : 'other'); setPreviewId(selectedId ?? null); setOtherProvider(state.current?.provider ?? null); setOpen(true) }, disabled: !!locked || resetBusy, 'aria-haspopup': 'dialog', 'aria-expanded': open },
+          hasTeam ? h(TeamMark, { useProjection, t, id: teamStatusId }) : null,
           h('span', { className: 'gl-trigger-model' }, modelLabel), accountLabel ? h('span', { className: 'gl-trigger-account' }, '· ' + accountLabel) : null, state.current?.provider === 'chatgpt-session' && selectedId ? h('small', { className: 'gl-picker-quota', 'aria-hidden': true }, triggerQuotaText(quotas[selectedId], true)) : null, ' ▾'),
         h('dialog', { ref: dialog, popover: 'manual', tabIndex: -1, className: 'gl-picker-dialog gl-picker-widget', 'aria-modal': false, 'aria-label': text(t, 'pickerTitle'), onCancel: e => { e.preventDefault(); close() }, onClick: e => { if (e.target === dialog.current) close() } },
           h('div', { className: 'gl-picker-shell' },
@@ -2459,6 +2650,8 @@ window.__ModuleLoader__.load({
                   h(MiniCardOrb, { seed: visibleModels.indexOf(model) + 5 }), h('span', { className: 'gl-mini-label' }, model.name), recommended ? ModelStar : null)
               }), reservedModels.map(id => h('span', { key: 'reserved:' + id, className: 'gl-model-cell', style: { visibility: 'hidden' }, 'aria-hidden': true }))),
                 !simple && tab === 'gpt' && availableCatalog.rows.filter(row => row.registration === 'unconfirmed' && !row.id.includes('--ctx-')).map(row => h('p', { key: row.id, className: 'gl-note' }, row.id + ' — ' + text(t, 'catalogUnconfirmed'))),
+              hasTeam ? h(TeamControl, { key: sessionId, team, sessionId, t, open, useProjection, useSession, useSessions, useAccess,
+                locked: !!(busy || selecting || resetBusy || state.pending) }) : null,
               h('div', { className: 'gl-picker-footer' },
                  tab === 'gpt' ? h(NewChatDefaults, { open, combo: newChatCombo(state.current, nativeModels, previewIsCurrent && currentModelListed && levels.some(level => level.id === displayedEffort) ? selectedAccount : null, displayedEffort, tab), disabled: !!locked, selecting, t }) : null,
                  activated ? h('label', { className: 'gl-new-chat-defaults gl-picker-admin-switch' },
@@ -2654,9 +2847,9 @@ window.__ModuleLoader__.load({
         "setupReady": "設定済み：ChatGPT の全11件のルートが許可されています。",
         "setupNeeded": "設定が必要です。",
         "setupAction": "サブエージェントを設定",
-        "setupNewChats": "新しいチャットにのみ適用されます。サブエージェントは親セッションで選択されたアカウントを引き継ぎます。",
+        "setupNewChats": "権限はプロファイル全体に適用されます。chatgpt-session のサブエージェントは親のアカウントを引き継ぎます。既定のモデルは変わりません。",
         "setupConfirm": "モデル選択を有効にし、この11件のルートを追加しますか？ openai-codex を含むその他の権限は変更されません。不要なルートはサブエージェント設定で削除してください。",
-        "setupSaved": "保存しました。権限を適用するには、新しいチャットを開始してください。",
+        "setupSaved": "権限を保存しました。",
         "setupUnavailable": "サブエージェント設定を利用できません。公式の Subagent プラグインを確認し、状態を更新してください。",
         "setupReadOnly": "設定は読み取り専用です。",
         "setupConflict": "同時に別の操作で設定が変更されました。状態を更新し、もう一度確認してください。",
@@ -2844,9 +3037,9 @@ window.__ModuleLoader__.load({
         "setupReady": "Configuración lista: las 11 rutas de ChatGPT están permitidas.",
         "setupNeeded": "Se requiere configuración.",
         "setupAction": "Configurar subagentes",
-        "setupNewChats": "Solo se aplica a los chats nuevos. Los subagentes heredan la cuenta seleccionada en la sesión principal.",
+        "setupNewChats": "Los permisos se aplican a todo el perfil. Los subagentes de chatgpt-session heredan la cuenta principal. El modelo predeterminado no cambia.",
         "setupConfirm": "¿Activar la selección de modelos y añadir estas 11 rutas? Los demás permisos, incluido openai-codex, no cambian. Puedes quitar las rutas que no quieras en la configuración de Subagent.",
-        "setupSaved": "Se guardó la configuración. Inicia un chat nuevo para aplicar los permisos.",
+        "setupSaved": "Permisos guardados.",
         "setupUnavailable": "La configuración de subagentes no está disponible. Comprueba el complemento oficial Subagent y actualiza el estado.",
         "setupReadOnly": "La configuración es de solo lectura.",
         "setupConflict": "La configuración cambió al mismo tiempo. Actualiza el estado y vuelve a confirmar.",
@@ -3034,9 +3227,9 @@ window.__ModuleLoader__.load({
         "setupReady": "Configuration terminée : les 11 routes ChatGPT sont autorisées.",
         "setupNeeded": "Configuration requise.",
         "setupAction": "Configurer les sous-agents",
-        "setupNewChats": "S’applique uniquement aux nouvelles discussions. Les sous-agents héritent du compte sélectionné par leur parent.",
+        "setupNewChats": "Les autorisations concernent tout le profil. Les sous-agents sur chatgpt-session héritent du compte parent. Le modèle par défaut reste inchangé.",
         "setupConfirm": "Activer le choix du modèle et ajouter ces 11 routes ? Toutes les autres autorisations, y compris openai-codex, restent inchangées. Vous pouvez retirer les routes dont vous n’avez pas besoin dans les paramètres de Subagent.",
-        "setupSaved": "Paramètres enregistrés. Lancez une nouvelle discussion pour appliquer les autorisations.",
+        "setupSaved": "Autorisations enregistrées.",
         "setupUnavailable": "Les paramètres des sous-agents sont indisponibles. Vérifiez le plugin officiel Subagent et actualisez l’état.",
         "setupReadOnly": "Les paramètres sont en lecture seule.",
         "setupConflict": "Les paramètres ont été modifiés par une autre opération. Actualisez l’état et confirmez à nouveau.",
@@ -3224,9 +3417,9 @@ window.__ModuleLoader__.load({
         "setupReady": "Eingerichtet: Alle 11 ChatGPT-Routen sind erlaubt.",
         "setupNeeded": "Einrichtung erforderlich.",
         "setupAction": "Subagenten einrichten",
-        "setupNewChats": "Gilt nur für neue Chats. Subagenten übernehmen das ausgewählte Konto der übergeordneten Sitzung.",
+        "setupNewChats": "Berechtigungen gelten im gesamten Profil. Subagenten mit chatgpt-session übernehmen das Konto der übergeordneten Sitzung. Das Standardmodell bleibt unverändert.",
         "setupConfirm": "Die Modellauswahl aktivieren und diese 11 Routen hinzufügen? Alle anderen Berechtigungen, einschließlich openai-codex, bleiben unverändert. Entfernen Sie unerwünschte Routen in den Subagenten-Einstellungen.",
-        "setupSaved": "Gespeichert. Starten Sie einen neuen Chat, damit die Berechtigungen wirksam werden.",
+        "setupSaved": "Berechtigungen gespeichert.",
         "setupUnavailable": "Die Subagenten-Einstellungen sind nicht verfügbar. Prüfen Sie das offizielle Subagenten-Plug-in und aktualisieren Sie den Status.",
         "setupReadOnly": "Die Einstellungen sind schreibgeschützt.",
         "setupConflict": "Die Einstellungen wurden zwischenzeitlich geändert. Aktualisieren Sie den Status und bestätigen Sie erneut.",
@@ -3414,9 +3607,9 @@ window.__ModuleLoader__.load({
         "setupReady": "Configuração concluída: as 11 rotas do ChatGPT estão permitidas.",
         "setupNeeded": "É preciso configurar.",
         "setupAction": "Configurar subagentes",
-        "setupNewChats": "Aplica-se apenas a novos chats. Os subagentes herdam a conta selecionada na sessão pai.",
+        "setupNewChats": "As permissões valem para todo o perfil. Subagentes em chatgpt-session herdam a conta da sessão pai. O modelo padrão não muda.",
         "setupConfirm": "Ativar a seleção de modelos e adicionar estas 11 rotas? Todas as outras permissões, incluindo openai-codex, permanecem inalteradas. Remova as rotas indesejadas nas configurações de subagentes.",
-        "setupSaved": "Configurações salvas. Inicie um novo chat para aplicar as permissões.",
+        "setupSaved": "Permissões salvas.",
         "setupUnavailable": "As configurações de subagentes não estão disponíveis. Verifique o plugin oficial Subagent e atualize o status.",
         "setupReadOnly": "As configurações são somente leitura.",
         "setupConflict": "As configurações foram alteradas ao mesmo tempo. Atualize o status e confirme novamente.",
@@ -3630,6 +3823,31 @@ window.__ModuleLoader__.load({
       de: 'Suchslot für LLM Gateway', pt: 'Slot de pesquisa do LLM Gateway',
     })) copy[lang].gatewaySearchSlot = value
 
+    for (const [lang, labels] of Object.entries({
+      ru: ['Совместная работа агентов', 'Вкл.', 'Выкл.', 'Команда в этом чате', 'Включать команду в новых чатах', 'Агенты распределяют работу на общей доске задач. Это может увеличить расход токенов.', 'Отключить команду в этом чате? Агенты потеряют доступ к общим задачам. Повторное использование кэша может снизиться, а расходы — вырасти.', 'Отключить', 'Не удалось подтвердить сохранение. Проверьте состояние перед повторной попыткой.'],
+      en: ['Agent teamwork', 'On', 'Off', 'Teamwork in this chat', 'Enable teamwork in new chats', 'Agents coordinate on a shared task board. This can use more tokens.', 'Disable teamwork in this chat? Agents will lose access to shared tasks. Cache reuse may drop and costs may rise.', 'Disable', 'Save not confirmed. Check the current state before retrying.'],
+      zh: ['智能体团队协作', '已开启', '已关闭', '本会话的团队协作', '新会话默认开启团队协作', '智能体通过共享任务板协作，可能消耗更多令牌。', '关闭本会话的协作？智能体将无法使用共享任务，缓存复用率可能降低，费用可能增加。', '确认关闭', '无法确认保存结果，请检查当前状态后再重试。'],
+      ja: ['エージェント連携', 'オン', 'オフ', 'このチャットで連携', '新しいチャットで連携を有効にする', '共有タスクボードで作業を分担します。トークン使用量が増えることがあります。', 'このチャットの連携を無効にしますか？共有タスクが使用できなくなり、キャッシュ再利用率が下がって費用が増える場合があります。', '無効にする', '保存を確認できませんでした。再試行の前に現在の状態をご確認ください。'],
+      es: ['Colaboración entre agentes', 'Sí', 'No', 'Colaboración en este chat', 'Activar colaboración en chats nuevos', 'Los agentes coordinan tareas en un tablero común. Esto puede consumir más tokens.', '¿Desactivar la colaboración en este chat? Los agentes perderán el acceso a las tareas compartidas. Puede reducirse la reutilización de la caché y aumentar el coste.', 'Desactivar', 'No se pudo confirmar el guardado. Comprueba el estado antes de reintentar.'],
+      fr: ['Collaboration entre agents', 'Activée', 'Désactivée', 'Collaboration dans cette discussion', 'Activer la collaboration dans les nouvelles discussions', 'Les agents partagent un tableau de tâches. Cela peut consommer plus de jetons.', 'Désactiver la collaboration ici ? Les agents perdront l’accès aux tâches partagées. Le cache risque d’être moins réutilisé et les coûts peuvent augmenter.', 'Désactiver', 'Enregistrement non confirmé. Vérifiez l’état avant de réessayer.'],
+      de: ['Agentenzusammenarbeit', 'Ein', 'Aus', 'Teammodus in diesem Chat', 'Teammodus für neue Chats aktivieren', 'Agenten nutzen ein gemeinsames Aufgabenboard. Dabei können mehr Tokens verbraucht werden.', 'Zusammenarbeit in diesem Chat deaktivieren? Agenten verlieren den Zugriff auf gemeinsame Aufgaben. Die Cache-Nutzung kann sinken und die Kosten können steigen.', 'Deaktivieren', 'Speicherung nicht bestätigt. Bitte vor einem erneuten Versuch den Status prüfen.'],
+      pt: ['Colaboração entre agentes', 'Ativa', 'Inativa', 'Colaboração nesta conversa', 'Ativar colaboração em novas conversas', 'Os agentes usam um quadro de tarefas compartilhado. Isso pode consumir mais tokens.', 'Desativar a colaboração nesta conversa? Os agentes perderão acesso às tarefas compartilhadas. O reaproveitamento do cache pode cair e os custos podem aumentar.', 'Desativar', 'Não foi possível confirmar a gravação. Verifique o estado antes de tentar novamente.'],
+    })) {
+      const keys = ['teamTitle', 'teamOn', 'teamOff', 'teamHere', 'teamFuture', 'teamHint', 'teamWarning', 'teamDisable', 'teamFailed']
+      keys.forEach((key, index) => { copy[lang][key] = labels[index] })
+    }
+
+    for (const [lang, value] of Object.entries({
+      ru: 'Вспомогательная модель DSH: авто. Для заголовков и отчётов DSH может отправлять данные чата в DeepSeek и расходовать его лимит независимо от веб-поиска. Проверьте раздел «Модели» и настройки отдельных плагинов.',
+      en: 'DSH auxiliary model: automatic. Titles and reports may send chat data to DeepSeek and use its quota independently of web search. Check Models and individual plugin settings.',
+      zh: 'DSH 辅助模型：自动。标题和报告可能会将聊天数据发送至 DeepSeek 并消耗其额度，与网页搜索无关。请检查模型和各插件的设置。',
+      ja: 'DSH 補助モデル：自動。ウェブ検索とは別に、タイトルやレポートの生成時にチャット内容が DeepSeek に送られ、利用枠を消費することがあります。モデルと各プラグインの設定をご確認ください。',
+      es: 'Modelo auxiliar de DSH: automático. Los títulos e informes pueden enviar datos del chat a DeepSeek y consumir su cuota al margen de la búsqueda web. Revisa Modelos y los ajustes de cada complemento.',
+      fr: 'Modèle auxiliaire DSH : automatique. Les titres et rapports peuvent envoyer des données de discussion à DeepSeek et utiliser son quota, indépendamment de la recherche web. Vérifiez Modèles et les paramètres des extensions.',
+      de: 'DSH-Hilfsmodell: automatisch. Titel und Berichte können unabhängig von der Websuche Chatdaten an DeepSeek senden und dessen Kontingent nutzen. Prüfe Modelle und die jeweiligen Plugin-Einstellungen.',
+      pt: 'Modelo auxiliar do DSH: automático. Títulos e relatórios podem enviar dados da conversa ao DeepSeek e consumir sua cota independentemente da pesquisa na web. Confira Modelos e as configurações de cada plugin.',
+    })) copy[lang].auxiliaryAuto = value
+
     // Selection feedback is shared by all DSH languages.
     for (const [lang, values] of Object.entries({
       ru: ['Расширенный режим', 'Добавьте аккаунт ChatGPT и войдите в него.', 'Аккаунт подключён. Новые чаты используют настройки по умолчанию, если они включены. В открытом чате при необходимости выберите аккаунт и модель.', 'Выберите аккаунт для этого чата.', 'Аккаунт для ChatGPT сохранён. Текущая модель не изменилась.', 'Текущая модель не подтверждена для этого аккаунта. Привязка не изменена. Выберите доступную модель.', 'Не удалось подтвердить привязку аккаунта. Проверьте текущий выбор.'],
@@ -3646,24 +3864,15 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'modelDirectories', 'remote', 'remote.settings'],
+      inject: ['slots', 'locale', 'modelDirectories', 'remote'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, copy), 'dsh-gpt-link: locale')
         const t = ctx.locale.bind(NS)
         const media = mediaCommand(t)
+        const teams = teamBridge(ctx)
         ctx.inject(['commandUi'], child => {
           child.effect(() => child.commandUi.register(media.command), 'chatgpt: Astra media in composer menu')
         })
-        // Keep the core picker/settings usable in profiles without the web RPC.
-        let readWebProviders
-        ctx.inject(['remote.web'], child => {
-          const read = () => child.remote.web.listProviders()
-          child.effect(() => {
-            readWebProviders = read
-            return () => { if (readWebProviders === read) readWebProviders = undefined }
-          }, 'chatgpt: web search provider discovery')
-        })
-        const settingsRemote = { settings: ctx.remote.settings, web: { listProviders: () => readWebProviders?.() } }
         ctx.effect(() => {
           const controller = new AbortController()
           request('api/chatgpt-accounts', undefined, controller.signal).then(snapshot => {
@@ -3682,16 +3891,27 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.input.model', () => ctx.slots.register({
           name: 'conversation.input.model', priority: -100, locale: NS,
         }, props => h(UnifiedPicker, { ...props, t, directory: ctx.modelDirectories.directoryFor(props.sessionId),
-          media, getDraftService: () => mediaDraftService(ctx) })))
-        ctx.slots.inject('settings.section', () => ctx.slots.register({
-          name: 'settings.section',
-          id: 'codex-link',
-          order: 40,
-          label: () => t('nav'),
-          locale: NS,
-        }, function GptLinkSettings() {
-          return h(GptLinkSection, { t, remote: settingsRemote })
-        }))
+          media, teams, getDraftService: () => mediaDraftService(ctx) })))
+        // Cordis 4.3 aliases dotted names to colon names, so both injections
+        // can fire. Mount exactly once and keep the picker independent of RPCs.
+        function mountSettings(scope, webKey) {
+          let readWebProviders
+          scope.inject([webKey], child => {
+            const read = () => child.remote.web.listProviders()
+            child.effect(() => {
+              readWebProviders = read
+              return () => { if (readWebProviders === read) readWebProviders = undefined }
+            }, 'chatgpt: web search provider discovery')
+          })
+          const remote = settingsView(scope.remote.settings, { listProviders: () => readWebProviders?.() })
+          scope.slots.inject('settings.section', () => scope.slots.register({
+            name: 'settings.section', id: 'codex-link', order: 40, label: () => t('nav'), locale: NS,
+          }, function GptLinkSettings() { return h(GptLinkSection, { t, remote }) }))
+        }
+        ctx.inject(['remote:settings'], child => mountSettings(child, 'remote:web'))
+        ctx.inject(['remote.settings'], child => {
+          if (!child.get('remote:settings')) mountSettings(child, 'remote.web')
+        })
       },
     }
   },

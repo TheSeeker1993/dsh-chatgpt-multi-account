@@ -16,8 +16,8 @@ jobs:
       - run: npm pack --dry-run
   # Publish only this requested GitHub release. PRs, branch pushes and other
   # tags keep the read-only validation above. No npm publishing or installs.
-  release-0520:
-    if: github.event_name == 'push' && github.repository == 'TheSeeker1993/dsh-chatgpt-multi-account' && github.ref == 'refs/tags/v0.5.20'
+  release-0522:
+    if: github.event_name == 'push' && github.repository == 'TheSeeker1993/dsh-chatgpt-multi-account' && github.ref == 'refs/tags/v0.5.22'
     needs: test
     runs-on: ubuntu-latest
     permissions:
@@ -33,12 +33,14 @@ jobs:
         run: |
           set -eu
           npm pack --ignore-scripts
-          mv dsh-chatgpt-multi-account-0.5.20.tgz dsh-chatgpt-multi-account.tgz
+          mv dsh-chatgpt-multi-account-0.5.22.tgz dsh-chatgpt-multi-account.tgz
           tar -tzf dsh-chatgpt-multi-account.tgz | grep -Fx package/search/slots.js
-          echo 'Поиск ChatGPT через LLM Tunnel 1.9.0. Сверьте метку поиска в ChatGPT Link и разрешите нужный слот в LLM Gateway. На домашнем ПК закрепите «ChatGPT · LLM Tunnel».' > notes.txt
+          echo 'В меню модели появился раздел «Совместная работа агентов». В DSH 0.4 режим для текущего чата и настройка для новых чатов меняются отдельно.' > notes.txt
+          echo >> notes.txt
+          echo 'Проверено на DSH 0.3.0-rc.5 и 0.4.0-rc.1. До 0.5.0 включительно — допуск манифеста. Для работы туннеля на 0.4 понадобятся совместимые Gateway и Remote: у 1.9.0 своё ограничение до DSH 0.3.5.' >> notes.txt
           echo >> notes.txt
           echo "SHA-256: $(sha256sum dsh-chatgpt-multi-account.tgz | cut -d' ' -f1)" >> notes.txt
       - name: Publish GitHub release with installable archive
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create v0.5.20 dsh-chatgpt-multi-account.tgz --verify-tag --title '0.5.20 — Поиск ChatGPT через LLM Tunnel 1.9.0' --notes-file notes.txt
+        run: gh release create v0.5.22 dsh-chatgpt-multi-account.tgz --verify-tag --title '0.5.22 — Agent Team и поддержка DSH 0.4' --notes-file notes.txt

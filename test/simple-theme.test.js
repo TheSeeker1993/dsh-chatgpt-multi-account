@@ -36,13 +36,16 @@ test('basic functionality shares the existing advanced skin and gates only advan
 })
 
 test('advanced picker uses available height before scrolling and stays within the viewport', () => {
-  const start = source.indexOf('const place = () => {', source.indexOf('const node = dialog.current, anchor = trigger.current'))
-  const code = source.slice(start, source.indexOf('const schedule =', start))
+  const start = source.indexOf('followTrigger(anchor, node, box => {')
+  const end = source.indexOf('}, [open, unavailable, simple])', start)
+  assert.ok(start >= 0 && end > start)
+  const code = source.slice(start, end)
   function layout(innerHeight, top, contentHeight, simple = false) {
     const style = { setProperty(key, value) { this[key] = value } }
     const node = { style, dataset: {}, getBoundingClientRect: () => ({ height: contentHeight }) }
     const anchor = { getBoundingClientRect: () => ({ top, bottom: top + 32, right: 650 }) }
-    vm.runInNewContext(code, { simple, node, anchor, window: { innerWidth: 1200, innerHeight } })
+    vm.runInNewContext(code, { simple, node, anchor, window: { innerWidth: 1200, innerHeight },
+      followTrigger: (trigger, dialog, place) => { assert.equal(dialog, node); place(trigger.getBoundingClientRect()) } })
     return [parseFloat(style.top), Math.min(contentHeight, parseFloat(style['--gl-widget-height']))]
   }
   assert.deepEqual(layout(1000, 900, 750), [143, 750])
@@ -59,5 +62,5 @@ test('visible native-switch companions support checked, focus-visible, reduced-m
   assert.match(source, /@media\(prefers-reduced-motion:reduce\)\{\.gl-switch-track::before/)
   assert.match(source, /width:32px;height:20px/)
   assert.match(source, /min-height:30px/)
-  assert.equal((source.match(/className: 'gl-switch-track', 'aria-hidden': true/g) ?? []).length, 4)
+  assert.equal((source.match(/className: 'gl-switch-track', 'aria-hidden': true/g) ?? []).length, 5)
 })

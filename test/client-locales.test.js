@@ -61,11 +61,22 @@ test('all eight locales explain account checks, storage errors, retry and diagno
   for (const [locale, copy] of Object.entries(messages)) {
     for (const key of ['authSaved', 'authVerified', 'checkRejected', 'checkUnavailable', 'authRequired', 'reloginFailed',
       'ACCOUNT_BUSY', 'LOGIN_IN_PROGRESS', 'CREDENTIAL_READ_FAILED', 'CREDENTIAL_DELETE_FAILED', 'CREDENTIAL_WRITE_FAILED',
-      'checkAccess', 'checkIn', 'manualCheckIn', 'copyDiagnostic', 'copied', 'copyFailed', 'stage-credentials', 'reason-timeout', 'gatewaySearchSlot']) {
+      'checkAccess', 'checkIn', 'manualCheckIn', 'copyDiagnostic', 'copied', 'copyFailed', 'stage-credentials', 'reason-timeout', 'gatewaySearchSlot', 'auxiliaryAuto']) {
       assert.ok(copy[key]?.trim(), `${locale}.${key}`)
       assert.deepEqual(placeholders(copy[key]), placeholders(messages.en[key]), `${locale}.${key}`)
     }
     assert.notEqual(copy.authSaved, copy.authVerified)
+  }
+})
+
+test('all locales distinguish Team scope, state and the cost of disabling an active team', () => {
+  for (const [locale, copy] of Object.entries(registeredLocales())) {
+    for (const key of ['teamTitle','teamHere','teamFuture','teamHint','teamOn','teamOff','teamWarning','teamDisable','teamFailed']) {
+      assert.ok(copy[key]?.trim(), `${locale}.${key}`)
+    }
+    assert.notEqual(copy.teamOn, copy.teamOff)
+    assert.notEqual(copy.teamHere, copy.teamFuture)
+    assert.notEqual(copy.teamFuture, copy.defaultsLabel)
   }
 })
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.22
+
+- Add Agent Team to both tabs of the model picker. Read the native session projection, show an active-team indicator, and require confirmation before disabling teamwork in a used chat.
+- Keep session mode and DSH 0.4's new-chat preference independent. Guard the latter by the settings revision. Do not change model defaults, account bindings or subagent permissions.
+- Include the DSH compatibility work from the local 0.5.21 build. LLM Gateway and Remote 1.9.0 have separate DSH version requirements.
+
+## 0.5.21 (local build)
+
+- Admit DSH 0.4.0-alpha.1 through 0.5.0 inclusive without removing earlier ranges. Tested against 0.3.0-rc.5 and 0.4.0-rc.1 packages, not a 0.5 runtime.
+- Support Cordis colon and legacy dot service keys without duplicate settings. Keep the picker available while settings load and reposition it when streaming moves the composer.
+- Warn about automatic auxiliary routing independently of web search. Clarify profile-wide subagent permissions. No changes to account bindings, defaults, storage or slot search v1.
+- Exercise both image offload event contracts, session-bound auxiliary requests and the client lifecycle. Allow the Gateway smoke test to pin another explicit version for coordinated upgrades.
+
 ## 0.5.20
 
 - Provide Host-only `chatgptSlotSearch` v1 for LLM Gateway 1.9.0. Match the eight-character label in ChatGPT Link to the Gateway allowlist. Replacing the subscription invalidates the old permission.

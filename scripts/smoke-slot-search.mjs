@@ -1,4 +1,4 @@
-// ELECTRON_RUN_AS_NODE=1; pass the path to Gateway 1.9.0's search.js.
+// ELECTRON_RUN_AS_NODE=1; pass the path to Gateway search.js and optional expected version.
 // Only its pure contract module is imported; no Host, sockets or profile data.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -9,10 +9,11 @@ import { Accounts } from '../multi/accounts.js'
 import { createChatGPTSearchProvider } from '../search/provider.js'
 import { installSlotSearch } from '../search/slots.js'
 
-assert.ok(process.argv[2], 'Pass the path to Gateway 1.9.0 search.js')
+assert.ok(process.argv[2], 'Pass the path to Gateway search.js')
 const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
 const gatewayPath = resolve(process.argv[2])
-assert.equal(require(join(gatewayPath, '..', 'package.json')).version, '1.9.0')
+const gatewayVersion = process.argv[3] ?? '1.9.0'
+assert.equal(require(join(gatewayPath, '..', 'package.json')).version, gatewayVersion)
 let unexpected = 0
 globalThis.WebSocket = undefined
 globalThis.fetch = async () => { unexpected++; throw Error('External requests forbidden') }
@@ -95,4 +96,4 @@ assert.ok([...accounts.activeAccounts.values()].every(n => n === 0)); assert.equ
 hosted.dispose()
 for (const dispose of disposers.reverse()) await dispose()
 assert.equal(gateway.describe().supported, false)
-console.log('Gateway 1.9.0 + Cordis + pi-ai: two isolated slots, SSE proof, permission revocation and cleanup passed; no live network.')
+console.log(`Gateway ${gatewayVersion} + Cordis + pi-ai: two isolated slots, SSE proof, permission revocation and cleanup passed; no live network.`)

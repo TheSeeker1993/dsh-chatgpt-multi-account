@@ -2,9 +2,13 @@
 
 Несколько аккаунтов ChatGPT с независимым выбором для каждой сессии DSH, компактным выбором модели и отображением оставшихся лимитов подписки. · [简体中文简介](#中文简介)
 
-**Версия 0.5.20 · community-плагин.** Установка и обновления этой копии: [GitHub](https://github.com/TheSeeker1993/dsh-chatgpt-multi-account). Исходный проект: [GitFlic](https://gitflic.ru/project/421-mircli-ru/dsh-chatgpt-multi-account). Для доработки начните с [AGENTS.md](AGENTS.md) и [карты проекта](docs/PROJECT.md).
+**Версия 0.5.22 · community-плагин.** Установка и обновления этой копии: [GitHub](https://github.com/TheSeeker1993/dsh-chatgpt-multi-account). Исходный проект: [GitFlic](https://gitflic.ru/project/421-mircli-ru/dsh-chatgpt-multi-account). Для доработки начните с [AGENTS.md](AGENTS.md) и [карты проекта](docs/PROJECT.md).
 
-Манифест допускает DSH **0.2.2-rc.3–0.2.2** и **0.3.0-rc.1–0.3.4** включительно. Допуск будущих версий не означает, что они уже проверены. Это не официальный продукт OpenAI или DeepSeek.
+Манифест допускает DSH **0.2.2-rc.3–0.2.2**, **0.3.0-rc.1–0.3.4** и **0.4.0-alpha.1–0.5.0** включительно. Тестовые стенды: 0.3.0-rc.5 и 0.4.0-rc.1. Для 0.5.0 проверено только правило допуска, не работа API. Это не официальный продукт OpenAI или DeepSeek.
+
+**Перед переходом на DSH 0.4** сохраните резервную копию данных DSH при закрытом приложении: меняется формат [рабочих пространств](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.md) и расписаний. Старый DSH может отказаться их открывать. Плагин не меняет формат своих привязок и не требует повторного входа из-за обновления.
+
+**Фоновые запросы DSH 0.4** не зависят от переключателя веб-поиска. При автоматическом выборе [вспомогательной модели](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.1/auxiliary-models/guide.md) заголовки и отчёты могут использовать DeepSeek Flash. Проверьте «Настройки → Модели» и настройки каждого плагина. Чтобы эти задачи следовали модели чата, выберите для них `primary`. Для `chatgpt-session` нужна привязанная сессия; плагин не выбирает аккаунт для системных вызовов без неё. Выбор основной модели сам по себе не отключает отдельную отправку журналов DSH.
 
 ![Меню ChatGPT Link: аккаунты и их лимиты, ручные сбросы, уровни рассуждений и модели](assets/model-picker.png)
 
@@ -143,6 +147,8 @@ git clone https://github.com/TheSeeker1993/dsh-chatgpt-multi-account.git
 
 ## Поиск ChatGPT через LLM Tunnel 1.9.0
 
+**Ограничение DSH 0.4:** Gateway и Remote 1.9.0 сами ограничивают DSH версией 0.3.5. Дождитесь совместимых выпусков обоих компонентов перед обновлением компьютеров с туннелем. Контракт `chatgptSlotSearch` v1 в Multi-Account 0.5.21 не менялся.
+
 1. **На рабочем ПК** обновите Multi-Account через менеджер плагинов. Откройте **Настройки → ChatGPT Link** и найдите рядом с нужным аккаунтом метку вида `#1234abcd`. Наличие метки не даёт разрешения на поиск и не гарантирует остаток квоты.
 2. **В LLM Gateway 1.9.0** включите поиск, отметьте только нужные метки и сохраните настройки. После замены подписки в слоте прежнее разрешение больше не действует: сверьте новую метку и разрешите её заново. Обычное обновление токенов той же подписки не меняет метку.
 3. **На домашнем ПК** в настройках веб-поиска явно выберите **ChatGPT · LLM Tunnel** (`llm-tunnel-chatgpt`), затем включите поиск в LLM Remote 1.9.0. Используйте удалённую GPT-модель нужного аккаунта. Не выбирайте автоматический поиск DSH или `model-aware-search` для этого маршрута: они не закрепляют поиск за туннелем. `web_fetch` настраивается отдельно.
@@ -178,11 +184,20 @@ API Host DSH **0.2.2-rc.3** изучены по установленным ис�
 - На узком экране сетки адаптируются; основной список прокручивается вертикально. Виджет открывается возле вызывающей кнопки и ограничивается размерами окна.
 - Совместимость модели/подписки, доступность ChatGPT и соответствие условиям OpenAI — ответственность пользователя. Плагин не обещает доступ к моделям вне вашей подписки.
 
+## Совместная работа агентов (Agent Team)
+
+В основном чате нажмите на название модели и раскройте **«Совместная работа агентов»** под списком моделей. Пункт доступен на обеих вкладках, в обычном и расширенном режимах, если DSH предоставляет Agent Team и разрешает управление. Значок группы рядом с моделью означает, что режим включён в текущем чате.
+
+- **Команда в этом чате** включает штатную координацию на общей доске задач. После начала диалога отключение требует подтверждения: использование кэша и расход токенов могут измениться. Escape отменяет подтверждение, затем сворачивает раздел.
+- **Включать команду в новых чатах** доступно с изменяемой настройкой `agent-team.defaultEnabled` в DSH 0.4. В отличие от стандартного меню 0.4, здесь переключатели независимы: для изменения обоих значений включите оба. В 0.3.0-rc.5 доступно только управление текущим чатом.
+
+Плагин не запускает субагентов при открытии меню или переключении. Выбор аккаунта, модель, её настройки по умолчанию и список разрешённых маршрутов остаются прежними. В дочерних сессиях переключателя нет. Дождитесь окончания генерации перед изменением режима.
+
 ## Модели субагентов
 
-В настройках ChatGPT Link откройте блок **«Модели субагентов»**. Кнопка **«Настроить субагентов»** показывает семь маршрутов `chatgpt-session/...`; только после отдельного подтверждения включается выбор моделей и они добавляются к разрешённым. Остальные маршруты сохраняются, включая ранее отмеченные `openai-codex/...`: если они не нужны, снимите их в **Плагины → Официальные → Субагент**. При установке никаких разрешений автоматически не меняется.
+В настройках ChatGPT Link откройте блок **«Модели субагентов»**. Кнопка **«Настроить субагентов»** показывает 11 маршрутов `chatgpt-session/...`; только после отдельного подтверждения включается выбор моделей и они добавляются к разрешённым. Остальные маршруты сохраняются, включая ранее отмеченные `openai-codex/...`: если они не нужны, снимите их в **Плагины → Официальные → Субагент**. При установке никаких разрешений автоматически не меняется.
 
-Разрешения применяются **только к новым чатам**. Для `chatgpt-session` субагент наследует выбранный аккаунт родителя; уже созданный субагент сохраняет прежнюю привязку. Не используйте `openai-codex` вместо `chatgpt-session`, если нужна эта привязка.
+В DSH 0.3.0-rc.5 и 0.4.0-rc.1 разрешения проверяются при **следующем делегировании**, в том числе в уже открытых чатах. Модель субагентов по умолчанию не меняется. Для `chatgpt-session` субагент наследует выбранный аккаунт родителя; уже привязанный субагент сохраняет прежний аккаунт. Не используйте `openai-codex` вместо `chatgpt-session`, если нужна эта привязка.
 
 Статус можно обновить вручную. Недоступные, read-only настройки и конфликт параллельного сохранения показываются ошибкой, без скрытого повторного сохранения. Используется штатный settings API установленного DSH 0.2.2-rc.3; на другой версии при недоступном API используйте официальный экран Subagent.
 
@@ -209,7 +224,7 @@ npm pack --dry-run
 
 ## English quick start
 
-Install `https://github.com/TheSeeker1993/dsh-chatgpt-multi-account` via DSH Market or Plugin Manager, without a branch, tag, or commit suffix. In DSH Market, use **Installed → Update** when a newer version is offered. For development, you can clone the repository and add its absolute local directory through Plugin Manager instead. Disable other ChatGPT Link implementations first. Add and explicitly sign into accounts under Settings → ChatGPT Link. In a session, select a ChatGPT account to save its binding immediately. Click a model to change it, or choose a supported reasoning level to apply it to the active model. If the current GPT model is not confirmed for the selected account, explicitly choose an available model before rebinding. The `chatgpt-session` provider is account-isolated; legacy `openai-codex` is not. Quotas are subscription limits, not token counts. Target engines: DSH >=0.2.2-rc.3 <0.2.3 or >=0.3.0-rc.1 <=0.3.4. Synthetic native smoke does not certify live search or visual behavior.
+Install `https://github.com/TheSeeker1993/dsh-chatgpt-multi-account` via DSH Market or Plugin Manager, without a branch, tag, or commit suffix. In DSH Market, use **Installed → Update** when a newer version is offered. For development, you can clone the repository and add its absolute local directory through Plugin Manager instead. Disable other ChatGPT Link implementations first. Add and explicitly sign into accounts under Settings → ChatGPT Link. In a session, select a ChatGPT account to save its binding immediately. Click a model to change it, or choose a supported reasoning level to apply it to the active model. If the current GPT model is not confirmed for the selected account, explicitly choose an available model before rebinding. The `chatgpt-session` provider is account-isolated; legacy `openai-codex` is not. Quotas are subscription limits, not token counts. Target engines: DSH >=0.2.2-rc.3 <0.2.3 or >=0.3.0-rc.1 <=0.3.4 or >=0.4.0-alpha.1 <=0.5.0. Tested with 0.3.0-rc.5 and 0.4.0-rc.1 packages, not 0.5. Synthetic native smoke does not certify live search or visual behavior.
 
 For model-aware search, explicitly select **Settings → Web Search → Auto: ChatGPT / DeepSeek** (`model-aware-search`); loading this plugin never changes settings. Standalone `chatgpt-session-search` is also available. GPT search uses fixed `gpt-6.1-sol` / low reasoning with native OAuth and no chat history; it consumes ChatGPT allowance (exact cost unmeasured), not a free/unlimited service. `chatgpt-session` uses the bound account; legacy `openai-codex` always uses `legacy`. Other routes use native DeepSeek with existing billing/settings, without cross-fallback. Fetch is unchanged. Select native DeepSeek to turn Auto off. Host rc.3 APIs were inspected; no live paid-search or visual verification of this integration was performed.
 

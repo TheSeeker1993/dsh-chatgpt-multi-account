@@ -42,6 +42,16 @@ async function runtimeImport(name) {
 }
 const { markAgentLoopRequest, projectFilesToText, fileHandleText } = await runtimeImport('@deepseek-ai/dsh-llm')
 const { Context } = await runtimeImport('@deepseek-ai/cordis')
+const { evaluatePluginCompatibility, getDshRuntimeVersion } = await runtimeImport('@deepseek-ai/dsh-app-boot')
+const manifest = createRequire(import.meta.url)('../package.json')
+const version = getDshRuntimeVersion()
+for (const target of [version, '0.2.2-rc.3', '0.3.0-rc.5', '0.4.0-alpha.1', '0.4.0-rc.1', '0.4.0', '0.4.1', '0.5.0-rc.1', '0.5.0']) {
+  assert.equal(evaluatePluginCompatibility(manifest, {}, target), undefined, `DSH rejected ${target}`)
+}
+for (const target of ['0.2.1', '0.5.1', '0.6.0-alpha.1']) {
+  assert.ok(evaluatePluginCompatibility(manifest, {}, target)?.requirements['engines.dsh'], `Unexpected admission: ${target}`)
+}
+console.log(`Manifest ${manifest.version} accepted by DSH ${version}; version boundaries verified.`)
 const cordis = new Context()
 const routes = new Map(), routeSpecs = new Map(), effects = [], records = new Map(), flows = new Map()
 const tables = new Map(), listeners = new Map(), searchProviders = new Map(), injections = []
@@ -171,8 +181,14 @@ assert.ok(!JSON.stringify(snapshot).includes(slot.generation))
 // Real DSH offload listener and projection, synthetic history and mocked transport.
 {
   const { apply } = await runtimeImport('@deepseek-ai/dsh-compaction-image-offload')
-  let projection, recover, reads = 0
-  apply({ sessions: { registerMessageProjection(p) { projection = p } }, on(name, fn) { if (name === 'agent/request-error') recover = fn } })
+  let projection, recover, reads = 0, finish = false
+  apply({ sessions: { registerMessageProjection(p) { projection = p } }, on(name, fn) {
+    if (name !== 'agent/request-finish' && name !== 'agent/request-error') return
+    assert.equal(recover, undefined, 'Multiple offload handlers could resend one request twice')
+    recover = fn
+    finish = name === 'agent/request-finish'
+  } })
+  assert.equal(typeof recover, 'function', 'DSH has no known image offload listener')
   const data = Buffer.alloc(44514)
   const events = Array.from({ length: 53 }, (_, seq) => ({ seq, type: 'user/message', data: {
     id: `u${seq}`, role: 'user', content: [{ type: 'image', attachment: { attachmentId: `frame${seq}`, width: 256, height: 256, bytes: data.length, mediaType: 'image/png' } }],
@@ -191,7 +207,14 @@ assert.ok(!JSON.stringify(snapshot).includes(slot.generation))
   let failure
   await assert.rejects(send(), e => { failure = e.failure; return failure?.code === 'IMAGE_OFFLOAD_REQUIRED' && failure.offloadImages === 10 })
   assert.equal(reads, 0)
-  assert.deepEqual(await recover({ agent: { session }, failure, signal }, () => assert.fail('offload skipped')), { kind: 'retry' })
+  const attempt = { agent: { session }, signal, config: { provider: 'chatgpt-session', model: 'gpt-6.2-sol' } }
+  if (finish) {
+    for (const reason of [{ kind: 'stop' }, { kind: 'error', failure: { code: 'RATE_LIMIT' } }]) {
+      assert.equal(await recover({ ...attempt, reason }, () => 'pass'), 'pass')
+    }
+  }
+  const error = finish ? { reason: { kind: 'error', failure } } : { failure, provider: attempt.config.provider }
+  assert.deepEqual(await recover({ ...attempt, ...error }, () => assert.fail('offload skipped')), { kind: 'retry' })
   syntheticMode = 'image-test'; wire = undefined
   await send()
   assert.equal(reads, 43)
@@ -205,6 +228,22 @@ assert.ok(!JSON.stringify(snapshot).includes(slot.generation))
   await assert.rejects(send(), e => e.failure?.code === 'IMAGE_OFFLOAD_REQUIRED' && e.failure.offloadImages === 3)
   assert.equal(wire, undefined)
   ctx.get = get; syntheticMode = wire = undefined
+}
+// DSH 0.4 auxiliary slots may follow the primary model. The purpose alone
+// must never select a grant, even when a default account exists.
+for (const purpose of ['session-title', 'timeline-report']) {
+  const request = { provider: 'chatgpt-session', model: 'gpt-6.2-sol', purpose, reasoningEffort: 'low',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Synthetic task' }] }] }
+  const call = await adapter.prepareCall(request.provider, request.model)
+  for (const sessionId of [undefined, 'synthetic-unbound']) {
+    await assert.rejects(Array.fromAsync(call.stream({ ...request, sessionId })), { code: 'SESSION_ACCOUNT_REQUIRED' })
+    assert.equal(wire, undefined)
+  }
+  syntheticMode = purpose
+  const result = await Array.fromAsync(call.stream({ ...request, sessionId: 'synthetic-session' }))
+  assert.ok(result.some(chunk => chunk.type === 'finish'))
+  assert.equal(wire.model, request.model)
+  syntheticMode = wire = undefined
 }
 for (const [mode, effort, suffix = ''] of [['persistent', 'disabled'], ['ultra', 'xhigh'], ['persistent', 'disabled', '--ctx-872k'], ['ultra', 'xhigh', '--ctx-500k'], ['high', 'high', '--ctx-872k']]) {
   syntheticMode = mode
